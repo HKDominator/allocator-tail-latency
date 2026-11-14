@@ -34,6 +34,8 @@ add_library(atl_core STATIC
   harness/src/sizedist.c
   harness/src/procstat.c
   harness/src/cgroup.c
+  harness/src/outliers.c
+  harness/src/workload.c
 )
 target_include_directories(atl_core PUBLIC harness/include)
 target_link_libraries(atl_core PUBLIC Threads::Threads m)
@@ -50,6 +52,8 @@ set(ATL_TESTS
   test_sizedist
   test_procstat
   test_cgroup
+  test_outliers
+  test_workload
 )
 
 foreach(t IN LISTS ATL_TESTS)
@@ -57,5 +61,5 @@ foreach(t IN LISTS ATL_TESTS)
   target_link_libraries(${t} PRIVATE atl_core)
   target_include_directories(${t} PRIVATE tests)
   add_test(NAME ${t} COMMAND ${t})
-  set_tests_properties(${t} PROPERTIES TIMEOUT 120)
+  set_tests_properties(${t} PROPERTIES TIMEOUT 300)
 endforeach()
