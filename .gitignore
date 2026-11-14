@@ -23,3 +23,5 @@ results/**/*.outliers.jsonl
 *.swp
 Thumbs.db
 desktop.ini
+docs/tables.md
+docs/figures/
