@@ -38,9 +38,24 @@ add_library(atl_core STATIC
   harness/src/workload.c
   harness/src/preload_probe.c
   harness/src/precondition.c
+  harness/src/allocid.c
+  harness/src/runrecord.c
 )
 target_include_directories(atl_core PUBLIC harness/include)
 target_link_libraries(atl_core PUBLIC Threads::Threads m)
+
+# ------------------------------------------------------------------- harness
+#
+# One process runs one configuration and emits one run record. Allocator state
+# carries over within a process -- retained spans, grown arenas, warm thread
+# caches -- so running two cells in one process would let the first contaminate
+# the second.
+add_executable(atl_harness harness/src/main.c)
+target_link_libraries(atl_harness PRIVATE atl_core dl)
+set_target_properties(atl_harness PROPERTIES OUTPUT_NAME atl-harness)
+# The interposer's symbols are weak undefined references here; they have to stay
+# in the dynamic symbol table so LD_PRELOAD can satisfy them at run time.
+target_link_options(atl_harness PRIVATE -rdynamic)
 
 # ------------------------------------------------------- page-return interposer
 #
@@ -71,11 +86,12 @@ set(ATL_TESTS
   test_outliers
   test_workload
   test_precondition
+  test_allocid
 )
 
 foreach(t IN LISTS ATL_TESTS)
   add_executable(${t} tests/${t}.c)
-  target_link_libraries(${t} PRIVATE atl_core)
+  target_link_libraries(${t} PRIVATE atl_core dl)
   target_include_directories(${t} PRIVATE tests)
   add_test(NAME ${t} COMMAND ${t})
   set_tests_properties(${t} PROPERTIES TIMEOUT 300)
@@ -86,7 +102,7 @@ endforeach()
 # preloaded, the harness must report attribution as unavailable rather than
 # reporting zeroes that read as "the allocator released nothing".
 add_executable(test_preload tests/test_preload.c)
-target_link_libraries(test_preload PRIVATE atl_core)
+target_link_libraries(test_preload PRIVATE atl_core dl)
 target_include_directories(test_preload PRIVATE tests)
 # The weak symbols must stay undefined-but-resolvable at run time, which needs
 # the dynamic symbol table to carry them.
