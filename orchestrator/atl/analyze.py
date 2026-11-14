@@ -365,6 +365,7 @@ def noise_floor(records) -> dict:
     """
     maxima = []
     p999s = []
+    p99s = []
     medians = []
     for rec in records:
         clock = rec.raw.get("clock")
@@ -372,6 +373,7 @@ def noise_floor(records) -> dict:
             continue
         maxima.append(clock.get("overhead_max_ns", 0))
         p999s.append(clock.get("overhead_p999_ns", 0))
+        p99s.append(clock.get("overhead_p99_ns", 0))
         medians.append(clock.get("overhead_p50_ns", 0))
 
     if not maxima:
@@ -380,11 +382,44 @@ def noise_floor(records) -> dict:
     return {
         "known": True,
         "median_ns": statistics.median(medians),
+        "p99_ns": max(p99s),
         "p999_ns": max(p999s),
         "worst_ns": max(maxima),
         "typical_worst_ns": statistics.median(maxima),
         "runs": len(maxima),
     }
+
+
+def floor_for_quantile(floor: dict, quantile: float) -> tuple[float, str]:
+    """The idle-distribution value a workload percentile must be compared with.
+
+    A percentile has to be compared against the *same* percentile of the idle
+    distribution, not against its maximum. The maximum says "one sample in
+    200,000 idle clock reads was delayed by 180 microseconds"; it does not say
+    that every value below 180 microseconds is noise. Platform stalls that rare
+    contaminate p99.99 and the maximum, and leave p99.9 alone.
+
+    Comparing a p99.9 of 2 microseconds against an idle *maximum* of 180 would
+    have declared the entire result unmeasurable, when in fact it sits 30 to 80
+    times above the idle p99.9 of about 60 nanoseconds.
+
+    Returns the comparison value and a short description of what it is. For
+    percentiles beyond those the calibration records, the idle maximum is
+    returned as the only available bound and the caller is told so.
+    """
+    if not floor.get("known"):
+        return 0.0, "unknown"
+
+    if quantile <= 0.5:
+        return floor["median_ns"], "idle p50"
+    if quantile <= 0.99:
+        return floor.get("p99_ns", floor["median_ns"]), "idle p99"
+    if quantile <= 0.999:
+        return floor["p999_ns"], "idle p99.9"
+    # The calibration records no percentile beyond p99.9, so anything further
+    # out can only be bounded by the worst idle reading observed. That is a
+    # loose bound and is labelled as one.
+    return floor["worst_ns"], "worst idle sample (a bound, not a percentile)"
 
 
 @dataclass
