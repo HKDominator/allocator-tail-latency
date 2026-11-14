@@ -777,6 +777,7 @@ bool atl_workload_run(const atl_workload_config *cfg,
         }
 
         out->preload_available = atl_preload_available();
+        out->preload_effective = out->preload_available && atl_preload_probe_effective();
         if (atl_preload_process_counters) {
             atl_preload_counters totals;
             atl_preload_process_counters(&totals);

@@ -22,6 +22,7 @@
 #define ATL_PRELOAD_API_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -51,5 +52,26 @@ static inline bool atl_preload_available(void)
 {
     return atl_preload_thread_counters != NULL;
 }
+
+/* Whether the allocator currently in force actually routes its page
+ * management through the interposed symbols.
+ *
+ * Being loaded is not the same as being effective. Allocators that ship as
+ * separate shared objects -- jemalloc, tcmalloc, mimalloc -- call mmap,
+ * munmap and madvise through the PLT, so the interposer sees every one of
+ * them and page-return attribution is exact and per call. glibc's built-in
+ * malloc calls mmap through an internal hidden alias that symbol
+ * interposition cannot reach, so it sees none.
+ *
+ * Verified on this platform: a 64 MB allocation under glibc moves
+ * mallinfo2().hblks from 0 to 1 and hblkhd to 67112960 bytes -- the mapping
+ * certainly happened -- while the interposer records zero mmap calls.
+ *
+ * Reporting zero page returns in that case would be a false measurement
+ * rather than a missing one, so the harness probes once at start-up with a
+ * large allocation and records the answer. The report states the asymmetry
+ * instead of silently comparing an attributed allocator against an
+ * unattributed one. */
+bool atl_preload_probe_effective(void);
 
 #endif /* ATL_PRELOAD_API_H */

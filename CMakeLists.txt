@@ -36,9 +36,24 @@ add_library(atl_core STATIC
   harness/src/cgroup.c
   harness/src/outliers.c
   harness/src/workload.c
+  harness/src/preload_probe.c
 )
 target_include_directories(atl_core PUBLIC harness/include)
 target_link_libraries(atl_core PUBLIC Threads::Threads m)
+
+# ------------------------------------------------------- page-return interposer
+#
+# Built as a shared library and injected with LD_PRELOAD. It counts the
+# syscalls an allocator uses to give pages back, which no procfs counter
+# reports. Deliberately does not interpose malloc: the allocator under test is
+# itself selected by preloading, and a second layer in front of it would sit on
+# the hot path being measured.
+add_library(atl_preload SHARED harness/preload/atl_preload.c)
+target_include_directories(atl_preload PRIVATE harness/include)
+target_link_libraries(atl_preload PRIVATE dl)
+set_target_properties(atl_preload PROPERTIES
+  C_VISIBILITY_PRESET default
+  POSITION_INDEPENDENT_CODE ON)
 
 # ---------------------------------------------------------------------- tests
 include(CTest)
@@ -63,3 +78,21 @@ foreach(t IN LISTS ATL_TESTS)
   add_test(NAME ${t} COMMAND ${t})
   set_tests_properties(${t} PROPERTIES TIMEOUT 300)
 endforeach()
+
+# The interposer test runs the same binary twice, because both outcomes have to
+# hold: preloaded, the counters must move by exactly the right amount; not
+# preloaded, the harness must report attribution as unavailable rather than
+# reporting zeroes that read as "the allocator released nothing".
+add_executable(test_preload tests/test_preload.c)
+target_link_libraries(test_preload PRIVATE atl_core)
+target_include_directories(test_preload PRIVATE tests)
+# The weak symbols must stay undefined-but-resolvable at run time, which needs
+# the dynamic symbol table to carry them.
+target_link_options(test_preload PRIVATE -rdynamic)
+
+add_test(NAME test_preload_absent COMMAND test_preload absent)
+add_test(NAME test_preload_present COMMAND test_preload present)
+set_tests_properties(test_preload_present PROPERTIES
+  ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:atl_preload>")
+set_tests_properties(test_preload_absent test_preload_present
+  PROPERTIES TIMEOUT 120)

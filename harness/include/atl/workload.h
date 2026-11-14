@@ -123,7 +123,8 @@ typedef struct {
     uint64_t warmup_elapsed_ns;
 
     /* Whole-run page-return totals from the interposer, when preloaded. */
-    bool     preload_available;
+    bool     preload_available;   /* the interposer is loaded                */
+    bool     preload_effective;   /* ...and this allocator routes through it */
     uint64_t mmap_calls;
     uint64_t munmap_calls;
     uint64_t madvise_calls;
