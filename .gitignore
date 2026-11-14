@@ -1,0 +1,25 @@
+# build output
+build/
+build-*/
+*.o
+*.so
+*.a
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# run artefacts that are too large or machine-specific to commit
+results/raw/
+results/**/*.outliers.jsonl
+*.log
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
