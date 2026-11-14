@@ -31,6 +31,7 @@ add_library(atl_core STATIC
   harness/src/clock.c
   harness/src/hdrhist.c
   harness/src/jsonw.c
+  harness/src/sizedist.c
 )
 target_include_directories(atl_core PUBLIC harness/include)
 target_link_libraries(atl_core PUBLIC Threads::Threads m)
@@ -44,6 +45,7 @@ set(ATL_TESTS
   test_clock
   test_hdrhist
   test_jsonw
+  test_sizedist
 )
 
 foreach(t IN LISTS ATL_TESTS)
