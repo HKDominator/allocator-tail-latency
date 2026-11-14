@@ -1,0 +1,54 @@
+# Reproducible build and test environment.
+#
+#   docker compose run --rm test       build and run both test suites
+#   docker compose run --rm shell      a prompt inside the pinned environment
+#   docker compose run --rm smoke      a short end-to-end run, all allocators
+#
+# None of these produce measurements for the report -- see the note at the top
+# of the Dockerfile. They prove the code builds and behaves on a machine with
+# nothing installed.
+
+services:
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: atl-harness:dev
+    init: true
+
+  shell:
+    image: atl-harness:dev
+    depends_on:
+      - test
+    init: true
+    command: ["bash"]
+    stdin_open: true
+    tty: true
+
+  smoke:
+    image: atl-harness:dev
+    depends_on:
+      - test
+    init: true
+    # A two-second run against each allocator, checking that the preload
+    # actually takes effect. --expect-allocator makes the harness refuse to
+    # record a run of the wrong allocator, so this fails loudly if a library
+    # is missing rather than quietly measuring glibc four times.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        for a in glibc jemalloc tcmalloc mimalloc; do
+          echo "--- $$a ---"
+          PRELOAD=/home/atl/build/libatl_preload.so
+          case $$a in
+            jemalloc) PRELOAD="$$PRELOAD:$$(ls /usr/lib/*/libjemalloc.so.2)" ;;
+            tcmalloc) PRELOAD="$$PRELOAD:$$(ls /usr/lib/*/libtcmalloc_minimal.so.4)" ;;
+            mimalloc) PRELOAD="$$PRELOAD:$$(ls /usr/lib/*/libmimalloc.so.2* | head -1)" ;;
+          esac
+          LD_PRELOAD="$$PRELOAD" atl-harness \
+            --threads 2 --duration 2000 --warmup 500 --live-mb 32 \
+            --no-pin --expect-allocator $$a --out /tmp/$$a.json
+        done
+        echo "all four allocators ran and identified themselves correctly"

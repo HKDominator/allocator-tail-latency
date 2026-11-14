@@ -157,6 +157,20 @@ def cmd_analyse(args) -> int:
             print(f"{label:>8}  {d.tail_spread:8.2f}  {d.mean_spread:8.2f}  "
                   f"{d.ratio:8.2f}  {d.best_allocator} / {d.worst_allocator}")
 
+    # The noise floor, which bounds every tail claim that sits below it.
+    floor = analyze.noise_floor(usable)
+    if floor.get("known"):
+        print("\nIdle noise floor, from each run's own clock calibration")
+        print(f"  median clock pair      {floor['median_ns']:>10,.0f} ns")
+        print(f"  p99.9                  {floor['p999_ns']:>10,.0f} ns")
+        print(f"  worst over {floor['runs']:>3} runs     {floor['worst_ns']:>10,.0f} ns")
+        if floor["worst_ns"] > 10_000:
+            print("  A process doing nothing but reading the clock twice saw stalls")
+            print("  this large. They carry no page faults and no context switches")
+            print("  because they happen at the hypervisor, where no guest counter")
+            print("  can see them. Samples below this cannot be attributed to an")
+            print("  allocator.")
+
     # Attribution.
     att = analyze.attribute(usable)
     print(f"\nTail attribution over {att.total_events} captured events")
@@ -164,7 +178,13 @@ def cmd_analyse(args) -> int:
         for mechanism, share in att.shares().items():
             print(f"  {mechanism:14s} {share * 100:5.1f}%")
         print(f"  {'ambiguous':14s} {att.ambiguous_share * 100:5.1f}%")
+        print(f"  {'platform':14s} {att.platform_share * 100:5.1f}%"
+              f"   (at or below the {att.floor_ns:,} ns floor)")
         print(f"  {'unexplained':14s} {att.unexplained_share * 100:5.1f}%")
+        if att.attributable_events:
+            explained = att.attributable_events - att.unexplained - att.ambiguous
+            print(f"\n  {att.attributable_events:,} events sit above the floor; "
+                  f"{explained:,} of them were attributed to a single mechanism")
     if att.note:
         print(f"  note: {att.note}")
 

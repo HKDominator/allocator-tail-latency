@@ -74,7 +74,8 @@ static void write_one(const atl_outlier *o, FILE *out)
             "{\"t\":%llu,\"lat\":%llu,\"op\":\"%s\",\"size\":%llu,\"thread\":%u,"
             "\"minflt\":%llu,\"majflt\":%llu,"
             "\"madvise\":%llu,\"munmap\":%llu,\"mmap\":%llu,"
-            "\"contended\":%llu,\"fwin\":%u}",
+            "\"contended\":%llu,\"preempted\":%llu,\"blocked\":%llu,"
+            "\"fwin\":%u}",
             (unsigned long long)o->t_start_ns,
             (unsigned long long)o->latency_ns,
             atl_op_name((atl_op)o->op),
@@ -86,6 +87,8 @@ static void write_one(const atl_outlier *o, FILE *out)
             (unsigned long long)o->munmap_delta,
             (unsigned long long)o->mmap_delta,
             (unsigned long long)o->contended_delta,
+            (unsigned long long)o->preempted_delta,
+            (unsigned long long)o->blocked_delta,
             o->faults_window_ops);
 }
 

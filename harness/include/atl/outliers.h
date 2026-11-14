@@ -68,6 +68,20 @@ typedef struct {
     uint64_t mmap_delta;        /* allocator asked the kernel for new pages   */
     uint64_t contended_delta;   /* cross-thread handoff lock was contended    */
 
+    /* Scheduler activity across the call.
+     *
+     * An involuntary switch means the kernel took the CPU away mid-call: the
+     * sample is slow and no allocator is responsible. Added after the pilot
+     * smoke run attributed 99% of outliers to nothing at all, which is what
+     * the four-mechanism model looks like when it is missing the mechanism
+     * that actually dominates an unconstrained run.
+     *
+     * Voluntary switches are kept apart because they mean the opposite: a
+     * thread that blocks has usually hit contention, which is a property of
+     * the allocator. */
+    uint64_t preempted_delta;   /* involuntary: the scheduler intervened      */
+    uint64_t blocked_delta;     /* voluntary: the thread waited on something  */
+
     /* How many operations the fault deltas above are spread across.
      *
      * The syscall-free counters (madvise, munmap, mmap) come from thread-local

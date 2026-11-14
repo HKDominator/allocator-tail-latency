@@ -208,19 +208,60 @@ class TestDivergence(unittest.TestCase):
 
 class TestAttribution(unittest.TestCase):
     def test_single_mechanism_events_are_attributed(self):
-        events = [
-            {"minflt": 3, "madvise": 0, "munmap": 0, "mmap": 0, "contended": 0, "fwin": 1},
-            {"minflt": 0, "madvise": 1, "munmap": 0, "mmap": 0, "contended": 0, "fwin": 1},
-            {"minflt": 0, "madvise": 0, "munmap": 0, "mmap": 2, "contended": 0, "fwin": 1},
-            {"minflt": 0, "madvise": 0, "munmap": 0, "mmap": 0, "contended": 1, "fwin": 1},
-        ]
+        """One event per mechanism, each matching exactly one.
+
+        Written as a loop over MECHANISMS so that adding a mechanism to the
+        model forces a corresponding event here, rather than silently leaving
+        the new one untested. That is how preemption got here: the pilot found
+        the four-mechanism model explained almost nothing on an unconstrained
+        heap, and the fifth and sixth were added in response.
+        """
+        signal_for = {
+            "page_fault": "minflt",
+            "page_return": "madvise",
+            "new_mapping": "mmap",
+            "contention": "contended",
+            "preemption": "preempted",
+            "blocking": "blocked",
+        }
+        self.assertEqual(
+            set(signal_for), set(analyze.MECHANISMS),
+            "a mechanism was added to the model without a case in this test",
+        )
+
+        events = []
+        for key in signal_for.values():
+            event = {k: 0 for k in signal_for.values()}
+            event.update({"munmap": 0, "fwin": 1, key: 1})
+            events.append(event)
+
         att = analyze.attribute([make_record(outliers=events)])
-        self.assertEqual(att.total_events, 4)
+        self.assertEqual(att.total_events, len(analyze.MECHANISMS))
         shares = att.shares()
+        expected = 1.0 / len(analyze.MECHANISMS)
         for mechanism in analyze.MECHANISMS:
-            self.assertAlmostEqual(shares[mechanism], 0.25, msg=mechanism)
+            self.assertAlmostEqual(shares[mechanism], expected, msg=mechanism)
         self.assertEqual(att.ambiguous, 0)
         self.assertEqual(att.unexplained, 0)
+
+    def test_preemption_and_blocking_are_distinguished(self):
+        """They mean opposite things and must not be merged.
+
+        A preempted thread was interrupted by the scheduler and no allocator is
+        at fault. A thread that blocks voluntarily has usually hit contention,
+        which is a property of the allocator.
+        """
+        events = [
+            {"preempted": 1, "blocked": 0, "minflt": 0, "madvise": 0,
+             "munmap": 0, "mmap": 0, "contended": 0, "fwin": 1},
+            {"preempted": 0, "blocked": 1, "minflt": 0, "madvise": 0,
+             "munmap": 0, "mmap": 0, "contended": 0, "fwin": 1},
+        ]
+        att = analyze.attribute([make_record(outliers=events)])
+        shares = att.shares()
+        self.assertAlmostEqual(shares["preemption"], 0.5)
+        self.assertAlmostEqual(shares["blocking"], 0.5)
+        self.assertEqual(att.ambiguous, 0)
 
     def test_multi_mechanism_events_are_ambiguous_not_assigned(self):
         """An event with two mechanisms active is not evidence for either.
@@ -278,6 +319,82 @@ class TestAttribution(unittest.TestCase):
     def test_dropped_outliers_are_flagged(self):
         att = analyze.attribute([make_record(outliers=[], dropped=17)])
         self.assertIn("biased", att.note)
+
+
+class TestNoiseFloor(unittest.TestCase):
+    """The platform's own contribution to the tail.
+
+    The pilot measured a median clock-pair cost of 30 ns and a maximum between
+    26 and 180 microseconds across runs, on a process doing nothing but reading
+    the clock twice. Those stalls show no page faults and no context switches
+    because they happen at the hypervisor, where no guest counter can see them.
+
+    Counting such samples as unexplained would overstate how much of the tail
+    the four-mechanism model fails to account for: in the pilot smoke run it
+    was the difference between 98.6% unexplained and 11.6%.
+    """
+
+    @staticmethod
+    def record_with_clock(max_ns, outliers=()):
+        rec = make_record(outliers=outliers)
+        rec.raw["clock"] = {
+            "overhead_p50_ns": 30,
+            "overhead_p999_ns": 61,
+            "overhead_max_ns": max_ns,
+        }
+        return rec
+
+    def test_floor_is_taken_from_the_worst_calibration(self):
+        floor = analyze.noise_floor(
+            [self.record_with_clock(20_000), self.record_with_clock(180_000)]
+        )
+        self.assertTrue(floor["known"])
+        self.assertEqual(floor["worst_ns"], 180_000)
+        self.assertEqual(floor["median_ns"], 30)
+        self.assertEqual(floor["runs"], 2)
+
+    def test_absent_calibration_is_reported_not_assumed(self):
+        self.assertFalse(analyze.noise_floor([make_record()])["known"])
+
+    def test_sub_floor_events_are_platform_not_unexplained(self):
+        events = [
+            # No mechanism, below the floor: the platform did this.
+            {"lat": 90_000, "minflt": 0, "madvise": 0, "munmap": 0, "mmap": 0,
+             "contended": 0, "preempted": 0, "blocked": 0, "fwin": 1},
+            # No mechanism, above the floor: genuinely unexplained, and that is
+            # a finding rather than something to be absorbed.
+            {"lat": 500_000, "minflt": 0, "madvise": 0, "munmap": 0, "mmap": 0,
+             "contended": 0, "preempted": 0, "blocked": 0, "fwin": 1},
+        ]
+        att = analyze.attribute([self.record_with_clock(180_000, events)])
+        self.assertEqual(att.platform_stall, 1)
+        self.assertEqual(att.unexplained, 1)
+        self.assertEqual(att.attributable_events, 1)
+        self.assertIn("host-level stalls", att.note)
+
+    def test_an_attributed_event_below_the_floor_keeps_its_mechanism(self):
+        """The floor only reclassifies events that match nothing.
+
+        A slow sample with a page fault on it is explained by the page fault
+        whether or not the platform could also have produced a stall that size.
+        """
+        events = [
+            {"lat": 90_000, "minflt": 4, "madvise": 0, "munmap": 0, "mmap": 0,
+             "contended": 0, "preempted": 0, "blocked": 0, "fwin": 1},
+        ]
+        att = analyze.attribute([self.record_with_clock(180_000, events)])
+        self.assertEqual(att.platform_stall, 0)
+        self.assertAlmostEqual(att.shares()["page_fault"], 1.0)
+
+    def test_floor_can_be_overridden(self):
+        events = [
+            {"lat": 90_000, "minflt": 0, "madvise": 0, "munmap": 0, "mmap": 0,
+             "contended": 0, "preempted": 0, "blocked": 0, "fwin": 1},
+        ]
+        att = analyze.attribute([self.record_with_clock(180_000, events)],
+                                floor_ns=1_000)
+        self.assertEqual(att.platform_stall, 0)
+        self.assertEqual(att.unexplained, 1)
 
 
 class TestRecordVetting(unittest.TestCase):

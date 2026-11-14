@@ -1,0 +1,128 @@
+# Continuous integration.
+#
+# The lab brief names Jenkins as an example of a CI tool; GitHub Actions is the
+# same idea with no server to maintain, and the workflow below would port to
+# Jenkins almost line for line.
+#
+# What CI can and cannot check here is worth being explicit about, because it
+# shapes which tests exist at all.
+#
+# It CAN check: that the code builds warning-free, that every unit test passes,
+# that the two bucket implementations (C and Python) still agree, that all four
+# allocators load and identify themselves, that the orchestrator expands a
+# campaign correctly, and that the whole pipeline runs end to end.
+#
+# It CANNOT check any claim about latency. A shared, virtualised, noisy runner
+# with no control over transparent hugepages or CPU frequency cannot produce a
+# meaningful p99.9. Every test in this repository is therefore written to
+# assert structural properties rather than timing thresholds -- which is also
+# why they are useful as a pre-commit check rather than being a second,
+# unreliable experiment.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: build, test, smoke
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the allocators under test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libjemalloc2 libtcmalloc-minimal4t64 libmimalloc2.0
+
+      - name: Report what this runner can actually measure
+        # Printed rather than asserted. A runner without an enforceable memory
+        # limit is expected; the point is that the log says so, so a green tick
+        # is never mistaken for "the pressure experiments passed".
+        run: |
+          echo "kernel: $(uname -r)"
+          echo "cgroup controllers: $(cat /sys/fs/cgroup/cgroup.controllers 2>/dev/null || echo none)"
+          echo "PSI: $(test -r /proc/pressure/memory && echo available || echo absent)"
+          echo "THP: $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown)"
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        # Warnings are errors here but not locally, so a warning cannot be
+        # ignored into permanence while still leaving local builds workable.
+        run: cmake --build build -j"$(nproc)" -- CFLAGS="-Werror"
+
+      - name: Harness unit and integration tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Orchestrator tests, including the cross-language histogram check
+        # This is the one that catches the C and Python bucket arithmetic
+        # drifting apart, which would shift every percentile in the report
+        # consistently and plausibly.
+        run: |
+          export PATH="$PWD/build:$PATH"
+          python3 -m unittest discover -s orchestrator -t orchestrator -v
+
+      - name: Every allocator loads and identifies itself
+        # --expect-allocator makes the harness exit non-zero if the process it
+        # finds itself in is not running the allocator that was requested. A
+        # preload that silently failed would otherwise produce a clean run of
+        # glibc under another name.
+        run: |
+          set -e
+          for a in glibc jemalloc tcmalloc mimalloc; do
+            preload="$PWD/build/libatl_preload.so"
+            case "$a" in
+              jemalloc) preload="$preload:$(ls /usr/lib/*/libjemalloc.so.2)" ;;
+              tcmalloc) preload="$preload:$(ls /usr/lib/*/libtcmalloc_minimal.so.4)" ;;
+              mimalloc) preload="$preload:$(ls /usr/lib/*/libmimalloc.so.2* | head -1)" ;;
+            esac
+            echo "::group::$a"
+            LD_PRELOAD="$preload" ./build/atl-harness \
+              --threads 2 --duration 2000 --warmup 500 --live-mb 32 \
+              --no-pin --expect-allocator "$a" --out "/tmp/$a.json"
+            python3 -c "
+import json, sys
+r = json.load(open('/tmp/$a.json'))
+assert r['allocator']['name'] == '$a', r['allocator']
+assert r['usable'], r['unusable_reason']
+assert r['result']['ops_total'] > 0
+print('$a', r['allocator']['version'],
+      'interposer effective:', r['interposer']['effective'])
+"
+            echo "::endgroup::"
+          done
+
+      - name: Campaign expansion and analysis end to end
+        run: |
+          set -e
+          export PATH="$PWD/build:$PATH"
+          export PYTHONPATH="$PWD/orchestrator"
+          python3 -m atl --harness "$PWD/build/atl-harness" \
+                         --interposer "$PWD/build/libatl_preload.so" check || true
+          python3 -m atl --harness "$PWD/build/atl-harness" \
+                         run orchestrator/configs/smoke.json \
+                         --output /tmp/results --allow-unlimited
+          python3 -m atl analyse /tmp/results/smoke
+
+  sanitizers:
+    name: AddressSanitizer and UndefinedBehaviorSanitizer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure with sanitizers
+        run: cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Release -DATL_SANITIZE=ON
+      - name: Build
+        run: cmake --build build-asan -j"$(nproc)"
+      - name: Test
+        # A use-after-free or a buffer overrun in the harness would corrupt
+        # measurements long before it crashed anything, so this runs on every
+        # push rather than occasionally.
+        run: ctest --test-dir build-asan --output-on-failure

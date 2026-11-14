@@ -65,6 +65,37 @@ bool atl_faults_read_process(atl_faults *out);
  * outlier records. */
 pid_t atl_gettid(void);
 
+/* ------------------------------------------------- per-thread resource usage */
+
+/* Everything the attribution needs about one thread, from a single syscall.
+ *
+ * getrusage(RUSAGE_THREAD) returns the fault counters *and* the context-switch
+ * counters together, which is both cheaper than reading
+ * /proc/self/task/<tid>/stat -- one syscall against an open, read, close and
+ * parse -- and strictly more informative.
+ *
+ * The context-switch counters were added after the pilot smoke run showed 99%
+ * of captured outliers matching none of the four modelled mechanisms. On an
+ * unconstrained heap there is no reclaim to blame and glibc's page returns are
+ * not observable, so the remaining candidate was the thread simply losing the
+ * CPU. An involuntary context switch during a timed call explains a slow
+ * sample without any allocator being at fault, and leaving it out of the model
+ * would have pushed it into "unexplained" and made the attribution look much
+ * weaker than it is.
+ *
+ * Voluntary switches are counted separately: a thread that blocks on a futex
+ * yields voluntarily, which is evidence of contention rather than of
+ * preemption. */
+typedef struct {
+    uint64_t minflt;
+    uint64_t majflt;
+    uint64_t voluntary_switches;     /* blocked: contention, I/O            */
+    uint64_t involuntary_switches;   /* preempted: the scheduler took the CPU */
+    bool     valid;
+} atl_thread_usage;
+
+bool atl_thread_usage_read(atl_thread_usage *out);
+
 /* ------------------------------------------------------- resident footprint */
 
 typedef struct {

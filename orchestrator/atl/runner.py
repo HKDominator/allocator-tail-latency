@@ -135,6 +135,10 @@ class RunSpec:
     limit_bytes: int | None = None
     label: str = ""
     harness_args: list[str] = field(default_factory=list)
+    #: Allocator tuning for this cell, e.g. {"MALLOC_CONF": "dirty_decay_ms:0"}.
+    #: Separating design from configuration means being able to change one
+    #: allocator's policy without changing anything else about the run.
+    env: dict[str, str] = field(default_factory=dict)
 
     def describe(self) -> str:
         limit = (
@@ -195,6 +199,8 @@ def build_environment(
     for var in ("MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_", "MALLOC_MMAP_THRESHOLD_"):
         env.pop(var, None)
 
+    # Applied last, so a cell that deliberately tunes an allocator overrides
+    # the defaults cleared above rather than being overridden by them.
     if extra_env:
         env.update(extra_env)
     return env
@@ -254,7 +260,7 @@ def run_one(
     spec.out_path.parent.mkdir(parents=True, exist_ok=True)
 
     cmd = build_command(harness, spec, use_systemd)
-    env = build_environment(spec.allocator, interposer)
+    env = build_environment(spec.allocator, interposer, spec.env)
 
     try:
         proc = subprocess.run(

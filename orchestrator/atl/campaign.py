@@ -49,6 +49,8 @@ class Cell:
     cross_thread_free: float
     lifetime: str
     extra_args: list[str] = field(default_factory=list)
+    env_name: str = ""
+    env: dict = field(default_factory=dict)
 
     def key(self) -> str:
         parts = [
@@ -60,6 +62,8 @@ class Cell:
             f"x{self.cross_thread_free:g}",
             self.lifetime,
         ]
+        if self.env_name:
+            parts.append(self.env_name)
         return "-".join(parts).replace(".", "_")
 
     def describe(self) -> str:
@@ -68,6 +72,7 @@ class Cell:
         return (
             f"{self.experiment} {self.allocator} {limit} {frag} "
             f"threads={self.threads} xfree={self.cross_thread_free:g}"
+            + (f" tuning={self.env_name}" if self.env_name else "")
         )
 
 
@@ -106,9 +111,13 @@ class Campaign:
             threads = exp.get("threads", [self.workload.get("threads", 4)])
             xfrees = exp.get("cross_thread_free", [0.0])
             lifetimes = exp.get("lifetime", ["random"])
+            # Each tuning is a named set of environment variables. "default"
+            # with no variables is what makes the shipped configuration an
+            # explicit, recorded condition rather than an implicit one.
+            tunings = exp.get("tunings", [{"name": "", "env": {}}])
 
-            for a, mu, frag, t, x, lt in itertools.product(
-                allocators, mus, frags, threads, xfrees, lifetimes
+            for a, mu, frag, t, x, lt, tuning in itertools.product(
+                allocators, mus, frags, threads, xfrees, lifetimes, tunings
             ):
                 if t == 1 and x > 0.0:
                     # Cross-thread frees are impossible on one thread. Dropping
@@ -126,6 +135,8 @@ class Campaign:
                         cross_thread_free=x,
                         lifetime=lt,
                         extra_args=list(exp.get("extra_args", [])),
+                        env_name=tuning.get("name", ""),
+                        env=dict(tuning.get("env", {})),
                     )
                 )
         return out
@@ -150,6 +161,7 @@ class Campaign:
                         limit_bytes=None if cell.mu is None else int(live * cell.mu),
                         label=cell.describe(),
                         harness_args=args,
+                        env=dict(cell.env),
                     )
                 )
 

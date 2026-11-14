@@ -158,8 +158,9 @@ typedef struct atl_thread_state {
 
     atl_handoff inbox;
 
-    /* Fault attribution baseline. */
-    atl_faults fault_baseline;
+    /* Attribution baseline: faults and context switches together, from one
+     * getrusage call rather than a procfs read. */
+    atl_thread_usage usage_baseline;
     uint32_t   ops_since_fault_refresh;
 
     /* Set by the controller to end the measured phase. */
@@ -268,19 +269,21 @@ static void capture_outlier(atl_thread_state *st,
     ev.mmap_delta    = post.mmap_calls - tb->pre.mmap_calls;
 
     if (st->cfg->capture_faults) {
-        atl_faults now;
-        if (atl_faults_read_self_thread(&now) && st->fault_baseline.valid) {
-            ev.minflt_delta = (now.minflt >= st->fault_baseline.minflt)
-                            ? now.minflt - st->fault_baseline.minflt : 0;
-            ev.majflt_delta = (now.majflt >= st->fault_baseline.majflt)
-                            ? now.majflt - st->fault_baseline.majflt : 0;
+        atl_thread_usage now;
+        if (atl_thread_usage_read(&now) && st->usage_baseline.valid) {
+#define ATL_USAGE_DELTA(field)     ((now.field >= st->usage_baseline.field)         ? now.field - st->usage_baseline.field : 0)
+            ev.minflt_delta = ATL_USAGE_DELTA(minflt);
+            ev.majflt_delta = ATL_USAGE_DELTA(majflt);
+            ev.preempted_delta = ATL_USAGE_DELTA(involuntary_switches);
+            ev.blocked_delta = ATL_USAGE_DELTA(voluntary_switches);
+#undef ATL_USAGE_DELTA
             ev.faults_window_ops = st->ops_since_fault_refresh + 1;
 
             /* Renew the baseline here, so a following outlier gets a tightly
              * scoped window. Outliers cluster -- once reclaim starts, several
              * consecutive allocations are slow -- and this is what lets the
              * second and later members of a cluster be attributed exactly. */
-            st->fault_baseline = now;
+            st->usage_baseline = now;
             st->ops_since_fault_refresh = 0;
         }
     }
@@ -540,9 +543,9 @@ static void run_phase(atl_thread_state *st, atl_ns end_time, bool measuring)
 
         if (st->cfg->capture_faults) {
             if (++st->ops_since_fault_refresh >= st->cfg->fault_refresh_ops) {
-                atl_faults f;
-                if (atl_faults_read_self_thread(&f)) {
-                    st->fault_baseline = f;
+                atl_thread_usage u;
+                if (atl_thread_usage_read(&u)) {
+                    st->usage_baseline = u;
                     st->ops_since_fault_refresh = 0;
                 }
             }
@@ -578,7 +581,7 @@ static void *thread_main(void *arg)
     }
 
     if (st->cfg->capture_faults)
-        atl_faults_read_self_thread(&st->fault_baseline);
+        atl_thread_usage_read(&st->usage_baseline);
 
     atl_ns now = atl_now_ns();
 

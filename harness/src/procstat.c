@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 
 long atl_read_file(const char *path, char *buf, size_t buflen)
@@ -126,6 +127,22 @@ bool atl_faults_read_self_thread(atl_faults *out)
 bool atl_faults_read_process(atl_faults *out)
 {
     return faults_read_path("/proc/self/stat", out);
+}
+
+bool atl_thread_usage_read(atl_thread_usage *out)
+{
+    struct rusage ru;
+    memset(out, 0, sizeof(*out));
+
+    if (getrusage(RUSAGE_THREAD, &ru) != 0)
+        return false;
+
+    out->minflt = (uint64_t)ru.ru_minflt;
+    out->majflt = (uint64_t)ru.ru_majflt;
+    out->voluntary_switches = (uint64_t)ru.ru_nvcsw;
+    out->involuntary_switches = (uint64_t)ru.ru_nivcsw;
+    out->valid = true;
+    return true;
 }
 
 /* ---------------------------------------------------------- keyed kB fields */

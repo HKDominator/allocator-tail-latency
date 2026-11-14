@@ -1,0 +1,141 @@
+{
+  "name": "pilot",
+  "_comment": [
+    "The pilot campaign: small enough to run in about an hour, large enough",
+    "to show whether the method works and whether the effects are visible at",
+    "all. It is not the full campaign and the report does not claim it is.",
+    "",
+    "Sizing. Each run is 15 s measured after a 3 s warm-up. The warm-up is not",
+    "optional: it fills the live set and lets the allocator reach steady state",
+    "-- thread caches populated, arenas grown, pages faulted in -- and",
+    "measuring through it would mix one-off start-up costs into the tail and",
+    "make every allocator look worse than it is in service.",
+    "",
+    "The live-set target is 192 MB, chosen so that a memory limit of 1.05x is",
+    "still comfortably below the machine's 13.8 GB and several runs can be",
+    "attempted without the host itself coming under pressure. Limits are",
+    "expressed as multiples of that target rather than in bytes, so one point",
+    "on the pressure axis means the same thing for allocators whose footprints",
+    "differ.",
+    "",
+    "The size distribution is a mixture: a log-normal body centred on 96 bytes,",
+    "a uniform plateau over the small-to-medium range, a spike at 64 bytes for",
+    "a node-like object, and a minority of larger blocks that reach the",
+    "page-level backend. That shape follows what the workload literature",
+    "describes rather than any one application."
+  ],
+
+  "seed": 20261114,
+  "repetitions": 3,
+
+  "workload": {
+    "duration_ms": 15000,
+    "warmup_ms": 3000,
+    "live_mb": 192,
+    "max_objects": 1500000,
+    "sizes": "0.55:lognormal(96,1.1);0.25:uniform(256,4096);0.12:fixed(64);0.08:uniform(8192,131072)",
+    "touch": 1.0,
+    "outlier_threshold_ns": 50000,
+    "outlier_capacity": 200000,
+    "fault_refresh_ops": 256,
+    "frag_retain": 0.5,
+    "frag_footprint_mb": 192,
+    "pin_threads": true,
+    "capture_faults": true
+  },
+
+  "experiments": [
+    {
+      "id": "P0",
+      "_purpose": [
+        "Baseline. Clean heap, no limit: the conditions the published",
+        "literature measures in. No hypothesis is tested here, but this is the",
+        "reference ranking that rank stability is judged against, and if the",
+        "known relative throughput of these four allocators cannot be",
+        "reproduced then the harness is wrong and nothing else matters."
+      ],
+      "allocators": ["glibc", "jemalloc", "tcmalloc", "mimalloc"],
+      "mu": [null],
+      "frag_intensity": [null],
+      "threads": [4],
+      "cross_thread_free": [0.0]
+    },
+
+    {
+      "id": "P1",
+      "_purpose": [
+        "Pressure sweep on a clean heap. Tests H1: as the limit tightens",
+        "toward the working-set size, does the spread between allocators at",
+        "p99.9 grow faster than the spread at the mean? H1 fails if it does",
+        "not."
+      ],
+      "allocators": ["glibc", "jemalloc", "tcmalloc", "mimalloc"],
+      "mu": [1.5, 1.25, 1.1],
+      "frag_intensity": [null],
+      "threads": [4],
+      "cross_thread_free": [0.0]
+    },
+
+    {
+      "id": "P2",
+      "_purpose": [
+        "Fragmentation crossed with pressure. Tests H2 (does the ordering",
+        "from P0 survive?) and H5 (are fragmentation and the limit",
+        "independent, or do they only matter together?).",
+        "",
+        "Crossed rather than one-factor-at-a-time on purpose: an interaction",
+        "cannot be estimated from marginal sweeps, and H5 is entirely about an",
+        "interaction. Intensity 0.0 and 1.0 hold the same volume live and",
+        "differ only in whether the survivors are contiguous or interleaved."
+      ],
+      "allocators": ["glibc", "jemalloc", "tcmalloc", "mimalloc"],
+      "mu": [1.5, 1.1],
+      "frag_intensity": [0.0, 1.0],
+      "threads": [4],
+      "cross_thread_free": [0.0]
+    },
+
+    {
+      "id": "P3",
+      "_purpose": [
+        "Thread scaling and cross-thread frees, unconstrained. Separates the",
+        "contention and remote-free failure modes from the pressure-driven",
+        "ones: if an allocator's tail is bad here too, the memory limit is not",
+        "what is causing it."
+      ],
+      "allocators": ["glibc", "jemalloc", "tcmalloc", "mimalloc"],
+      "mu": [null],
+      "frag_intensity": [null],
+      "threads": [1, 4, 8],
+      "cross_thread_free": [0.0, 0.3]
+    },
+
+    {
+      "id": "P4",
+      "_purpose": [
+        "Design versus configuration, at a tight limit. Tests H4: is the",
+        "spread within one allocator across its own page-return settings",
+        "larger than the spread between allocators at their defaults? If it",
+        "is, part of what looks like a design difference is really a tuning",
+        "difference, and that is the question an operator would ask first.",
+        "",
+        "jemalloc is used because its decay policy is directly settable",
+        "through MALLOC_CONF. dirty_decay_ms:0 returns pages immediately;",
+        "the large value holds them almost indefinitely; muzzy_decay_ms",
+        "controls the second, lazier stage. The shipped default is included",
+        "as an explicit condition rather than left implicit."
+      ],
+      "allocators": ["jemalloc"],
+      "mu": [1.1],
+      "frag_intensity": [1.0],
+      "threads": [4],
+      "cross_thread_free": [0.0],
+      "tunings": [
+        { "name": "default", "env": {} },
+        { "name": "eager",   "env": { "MALLOC_CONF": "dirty_decay_ms:0,muzzy_decay_ms:0" } },
+        { "name": "lazy",    "env": { "MALLOC_CONF": "dirty_decay_ms:30000,muzzy_decay_ms:30000" } },
+        { "name": "nomuzzy", "env": { "MALLOC_CONF": "dirty_decay_ms:10000,muzzy_decay_ms:0" } }
+      ]
+    }
+  ]
+}

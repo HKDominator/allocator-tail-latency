@@ -319,7 +319,72 @@ def divergence_at(cells: list[Cell], quantile: float = 0.999,
 
 # ---------------------------------------------------------------- attribution
 
-MECHANISMS = ("page_fault", "page_return", "new_mapping", "contention")
+#: The mechanisms a slow sample can be attributed to.
+#:
+#: The first four come from the research plan. ``preemption`` was added after
+#: the pilot smoke run attributed 99% of captured outliers to none of them: on
+#: an unconstrained heap there is no reclaim to blame and glibc's page returns
+#: are not observable, leaving the thread simply losing the CPU as the only
+#: remaining candidate. An involuntary context switch during a timed call
+#: explains a slow sample with no allocator at fault, and omitting it made the
+#: model look far weaker than it is.
+#:
+#: ``blocking`` is kept apart from ``preemption`` because the two mean opposite
+#: things: a thread that is preempted was interrupted by the scheduler, while a
+#: thread that blocks voluntarily has usually hit contention, which is a
+#: property of the allocator rather than of the machine.
+MECHANISMS = (
+    "page_fault",
+    "page_return",
+    "new_mapping",
+    "contention",
+    "preemption",
+    "blocking",
+)
+
+
+def noise_floor(records) -> dict:
+    """What the platform does to a process that is doing nothing.
+
+    Every run calibrates the clock against itself before measuring anything:
+    back-to-back reads with no work in between. The resulting distribution is
+    the floor below which no measured latency can be attributed to an
+    allocator, because a sample that size occurs on an idle process.
+
+    On a virtualised host this floor is not small. The pilot measured a median
+    clock-pair cost of 30 ns and a p99.9 of about 60 ns -- and a *maximum*
+    between 26 and 180 microseconds across runs, on a process doing nothing but
+    reading the clock. Stalls that size show no page faults and no context
+    switches, because they happen at the hypervisor: the host deschedules the
+    whole virtual CPU and the guest kernel never sees it, so no guest-side
+    counter can record it.
+
+    The consequence is reported rather than worked around: samples below this
+    floor cannot be attributed to allocator behaviour, no matter how carefully
+    everything else is instrumented.
+    """
+    maxima = []
+    p999s = []
+    medians = []
+    for rec in records:
+        clock = rec.raw.get("clock")
+        if not clock:
+            continue
+        maxima.append(clock.get("overhead_max_ns", 0))
+        p999s.append(clock.get("overhead_p999_ns", 0))
+        medians.append(clock.get("overhead_p50_ns", 0))
+
+    if not maxima:
+        return {"known": False}
+
+    return {
+        "known": True,
+        "median_ns": statistics.median(medians),
+        "p999_ns": max(p999s),
+        "worst_ns": max(maxima),
+        "typical_worst_ns": statistics.median(maxima),
+        "runs": len(maxima),
+    }
 
 
 @dataclass
@@ -328,8 +393,14 @@ class Attribution:
     counts: dict[str, int]
     ambiguous: int
     unexplained: int
+    #: Events matching no mechanism whose latency is at or below the measured
+    #: idle noise floor. These are not unexplained -- they are explained by the
+    #: platform, and counting them as unexplained would overstate how much of
+    #: the tail the model fails to account for.
+    platform_stall: int
     windowed_fault_events: int
     attribution_available: bool
+    floor_ns: int
     note: str
 
     def shares(self) -> dict[str, float]:
@@ -345,6 +416,16 @@ class Attribution:
     def unexplained_share(self) -> float:
         return self.unexplained / self.total_events if self.total_events else 0.0
 
+    @property
+    def platform_share(self) -> float:
+        return self.platform_stall / self.total_events if self.total_events else 0.0
+
+    @property
+    def attributable_events(self) -> int:
+        """Events the model could in principle explain: everything the
+        platform did not already account for."""
+        return self.total_events - self.platform_stall
+
 
 def classify_event(event: dict) -> list[str]:
     """Which mechanisms were active during one captured outlier."""
@@ -357,13 +438,26 @@ def classify_event(event: dict) -> list[str]:
         active.append("new_mapping")
     if event.get("contended", 0):
         active.append("contention")
+    if event.get("preempted", 0):
+        active.append("preemption")
+    if event.get("blocked", 0):
+        active.append("blocking")
     return active
 
 
-def attribute(records) -> Attribution:
-    """Per-mechanism breakdown of above-threshold samples (H3)."""
+def attribute(records, floor_ns: int | None = None) -> Attribution:
+    """Per-mechanism breakdown of above-threshold samples (H3).
+
+    ``floor_ns`` is the idle noise floor; samples at or below it that match no
+    mechanism are counted as platform stalls rather than as unexplained. When
+    it is not given it is derived from the records' own clock calibration.
+    """
+    if floor_ns is None:
+        floor = noise_floor(records)
+        floor_ns = floor["worst_ns"] if floor.get("known") else 0
+
     counts: dict[str, int] = defaultdict(int)
-    total = ambiguous = unexplained = windowed = 0
+    total = ambiguous = unexplained = windowed = platform = 0
     any_attribution = False
     dropped_any = False
 
@@ -386,7 +480,13 @@ def attribute(records) -> Attribution:
 
             active = classify_event(event)
             if not active:
-                unexplained += 1
+                # A sample that matches no mechanism and is no larger than
+                # what an idle process sees is explained by the platform, not
+                # missing from the model.
+                if floor_ns and event.get("lat", 0) <= floor_ns:
+                    platform += 1
+                else:
+                    unexplained += 1
             elif len(active) == 1:
                 counts[active[0]] += 1
             else:
@@ -395,6 +495,12 @@ def attribute(records) -> Attribution:
                     counts[mechanism] += 0  # keep the key present
 
     notes = []
+    if floor_ns and platform:
+        notes.append(
+            f"{platform} of {total} events are at or below the {floor_ns} ns "
+            "idle noise floor measured by this run's own clock calibration, "
+            "so they are host-level stalls rather than allocator behaviour"
+        )
     if not any_attribution:
         notes.append(
             "page-return attribution was unavailable for every run in this "
@@ -418,8 +524,10 @@ def attribute(records) -> Attribution:
         counts=dict(counts),
         ambiguous=ambiguous,
         unexplained=unexplained,
+        platform_stall=platform,
         windowed_fault_events=windowed,
         attribution_available=any_attribution,
+        floor_ns=floor_ns,
         note="; ".join(notes) if notes else "",
     )
 
