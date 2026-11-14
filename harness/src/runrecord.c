@@ -115,7 +115,8 @@ void atl_environment_write_json(const atl_environment *env, FILE *out)
 
 bool atl_runrecord_assess(const atl_workload_result *result,
                           const atl_cgroup *cgroup,
-                          uint64_t intended_limit_bytes,
+                          uint64_t intended_max_bytes,
+                          uint64_t intended_high_bytes,
                           const char **reason_out)
 {
     const char *reason = NULL;
@@ -137,21 +138,33 @@ bool atl_runrecord_assess(const atl_workload_result *result,
     /* The decisive check. If a limit was intended and the cgroup does not
      * report it, the run measured something other than what the record would
      * claim. A run reporting a limit that was never applied is worse than a
-     * failed run, because the numbers look valid. */
-    if (!reason && intended_limit_bytes != ATL_CGROUP_UNLIMITED) {
+     * failed run, because the numbers look valid.
+     *
+     * Whichever knob was asked for is the one checked. The campaign drives
+     * pressure with memory.high, which throttles and reclaims rather than
+     * killing; memory.max is then set far above it purely as a runaway guard.
+     * Checking memory.max against the intended pressure would compare against
+     * the wrong number entirely. */
+    const bool want_high = intended_high_bytes != ATL_CGROUP_UNLIMITED;
+    const bool want_max = intended_max_bytes != ATL_CGROUP_UNLIMITED;
+
+    if (!reason && (want_high || want_max)) {
         if (!cgroup || cgroup->version == ATL_CGROUP_NONE || !cgroup->readable) {
             reason = "a memory limit was intended but no readable cgroup was found";
-        } else if (cgroup->limit_bytes == ATL_CGROUP_UNLIMITED) {
-            reason = "a memory limit was intended but the cgroup reports none";
         } else {
-            /* Allow a small tolerance: the limit is set in bytes and the
-             * kernel rounds to a page boundary. */
-            uint64_t observed = cgroup->limit_bytes;
-            uint64_t diff = (observed > intended_limit_bytes)
-                          ? observed - intended_limit_bytes
-                          : intended_limit_bytes - observed;
-            if (diff > intended_limit_bytes / 100)
-                reason = "the cgroup limit in force differs from the one intended";
+            uint64_t expected = want_high ? intended_high_bytes : intended_max_bytes;
+            uint64_t observed = want_high ? cgroup->high_bytes : cgroup->limit_bytes;
+
+            if (observed == ATL_CGROUP_UNLIMITED) {
+                reason = "a memory limit was intended but the cgroup reports none";
+            } else {
+                /* One percent tolerance: the kernel rounds the value it is
+                 * given to a page boundary. */
+                uint64_t diff = (observed > expected) ? observed - expected
+                                                      : expected - observed;
+                if (diff > expected / 100)
+                    reason = "the cgroup limit in force differs from the one intended";
+            }
         }
     }
 
@@ -265,6 +278,18 @@ void atl_runrecord_write(const atl_runrecord *rec, FILE *out)
         atl_json_kv_u64(&j, "samples", rec->clock->samples);
         atl_json_object_end(&j);
     }
+
+    /* ---- the pressure axis, as intended ---- */
+    atl_json_key(&j, "pressure");
+    atl_json_object_begin(&j);
+    if (rec->mu >= 0.0)
+        atl_json_kv_double(&j, "mu", rec->mu);
+    else
+        atl_json_kv_null(&j, "mu");
+    atl_json_kv_str(&j, "basis",
+                    (rec->limit_basis && rec->limit_basis[0]) ? rec->limit_basis
+                                                              : "none");
+    atl_json_object_end(&j);
 
     /* ---- cgroup ---- */
     if (rec->cgroup) {
@@ -386,6 +411,7 @@ void atl_runrecord_write(const atl_runrecord *rec, FILE *out)
         atl_json_kv_u64(&j, "handoff_contended", r->handoff_contended);
         atl_json_kv_u64(&j, "allocation_failures", r->allocation_failures);
         atl_json_kv_u64(&j, "peak_live_bytes", r->peak_live_bytes);
+        atl_json_kv_u64(&j, "instrumentation_bytes", r->instrumentation_bytes);
         atl_json_kv_u64(&j, "final_live_bytes", r->final_live_bytes);
         atl_json_kv_u64(&j, "mmap_calls", r->mmap_calls);
         atl_json_kv_u64(&j, "munmap_calls", r->munmap_calls);

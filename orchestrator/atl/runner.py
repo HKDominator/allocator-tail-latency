@@ -29,6 +29,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -162,18 +163,40 @@ def _user_bus_env() -> dict[str, str]:
     }
 
 
-def systemd_run_available() -> bool:
+def systemd_run_available(attempts: int = 3) -> bool:
+    """Whether systemd-run --user can create a limited scope right now.
+
+    Retried rather than asked once. The user's systemd manager is
+    socket-activated and stops again when idle, so a single probe can report
+    "unavailable" purely because the manager happened to be asleep at that
+    instant -- and the first connection attempt is itself what wakes it. A
+    campaign that gave up on the strength of one probe would fall back to
+    running every pressure cell unconstrained.
+
+    The permanent fix is `loginctl enable-linger`, which keeps the manager
+    running; this makes the mechanism usable without it.
+    """
     if shutil.which("systemd-run") is None:
         return False
+
     env = dict(os.environ)
     env.update(_user_bus_env())
-    probe = subprocess.run(
-        ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=64M", "--", "true"],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    return probe.returncode == 0
+
+    for attempt in range(attempts):
+        probe = subprocess.run(
+            ["systemd-run", "--user", "--scope", "-q",
+             "-p", "MemoryMax=64M", "--", "true"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        if probe.returncode == 0:
+            return True
+        if attempt + 1 < attempts:
+            # Give the socket-activated manager a moment to come up before
+            # concluding that it cannot.
+            time.sleep(0.5)
+    return False
 
 
 def memory_limit_strategy() -> tuple[str | None, str]:
@@ -233,6 +256,57 @@ def memory_limit_supported() -> tuple[bool, str]:
     return strategy is not None, why
 
 
+#: Which cgroup knob carries the pressure.
+#:
+#: The research plan left this open -- "whether to drive the memory limit with
+#: memory.max or memory.high ... I may need both as separate conditions" -- and
+#: the pilot answered it.
+#:
+#: memory.max is a hard wall: when reclaim cannot free enough, the kernel kills
+#: the process. Measured directly, a cell at 1.05x the live-set target was
+#: SIGKILLed before producing any data, because glibc's actual footprint for
+#: that workload is about 1.9x the live set. A cell that dies yields no latency
+#: distribution at all, so the tightest and most interesting part of the
+#: pressure axis would simply be missing.
+#:
+#: memory.high instead applies reclaim pressure and throttles the allocating
+#: task when it exceeds the threshold. Nothing is killed, the process is pushed
+#: into exactly the reclaim path this study is about, and the resulting stalls
+#: land in the latency distribution where they can be measured. That makes it
+#: the right primary knob.
+#:
+#: memory.max is still set, far above the pressure threshold, purely so a
+#: runaway cannot consume the whole machine. If it ever fires, the record says
+#: so and the run is discarded rather than reported.
+LIMIT_HIGH = "high"
+LIMIT_MAX = "max"
+
+#: How much swap the limited cgroup may use, as a multiple of its memory
+#: limit.
+#:
+#: This is not a tuning knob, it decides which experiment is being run.
+#:
+#: The workload's live set is touched anonymous memory. With swap at zero the
+#: kernel has nowhere to put such pages, so they cannot be reclaimed at all: a
+#: hard memory.max becomes a cliff (reclaim fails, the process is killed)
+#: rather than a gradient, and memory.high can only throttle. Measured
+#: directly -- a cell at 1.05x the live-set target was SIGKILLed, and under
+#: memory.high the same cell collapsed from 77 million operations to 5,662
+#: with a p99 of 430 ms, which is the kernel's throttle penalty rather than
+#: anything an allocator did.
+#:
+#: Allowing swap restores the mechanism the study is actually about: under
+#: pressure the kernel reclaims pages, the allocating thread pays for that
+#: reclaim synchronously, and touching a reclaimed page later costs a major
+#: fault. Those costs land in the latency distribution where they can be
+#: measured and attributed.
+#:
+#: The swap-free regime is a legitimate second condition -- it is what a
+#: Kubernetes container sees -- and the report treats it as one rather than
+#: pretending the choice does not exist.
+DEFAULT_SWAP_FACTOR = 1.0
+
+
 class CgroupLimit:
     """A cgroup created for one run and removed afterwards.
 
@@ -242,22 +316,30 @@ class CgroupLimit:
     not.
     """
 
-    def __init__(self, name: str, limit_bytes: int):
+    def __init__(self, name: str, limit_bytes: int, mode: str = LIMIT_MAX,
+                 guard_factor: float = 4.0,
+                 swap_factor: float = DEFAULT_SWAP_FACTOR):
         root = delegated_cgroup_root()
         if root is None:
             raise RunnerError("no delegated cgroup subtree available")
         self.path = root / f"atl-{name}"
         self.limit_bytes = limit_bytes
+        self.mode = mode
+        self.guard_bytes = int(limit_bytes * guard_factor)
+        self.swap_bytes = int(limit_bytes * swap_factor)
 
     def __enter__(self) -> "CgroupLimit":
         self.path.mkdir(parents=True, exist_ok=True)
         try:
-            (self.path / "memory.max").write_text(str(self.limit_bytes))
-            # Without this the limit turns into "pages go to swap", which is a
-            # different experiment with a far longer tail.
+            if self.mode == LIMIT_HIGH:
+                (self.path / "memory.high").write_text(str(self.limit_bytes))
+                (self.path / "memory.max").write_text(str(self.guard_bytes))
+            else:
+                (self.path / "memory.max").write_text(str(self.limit_bytes))
+
             swap = self.path / "memory.swap.max"
             if swap.exists():
-                swap.write_text("0")
+                swap.write_text(str(self.swap_bytes))
         except OSError as exc:
             self._remove()
             raise RunnerError(f"cannot apply a memory limit at {self.path}: {exc}")
@@ -284,6 +366,8 @@ class RunSpec:
     allocator: str
     out_path: Path
     limit_bytes: int | None = None
+    limit_mode: str = "max"
+    swap_factor: float = DEFAULT_SWAP_FACTOR
     label: str = ""
     harness_args: list[str] = field(default_factory=list)
     #: Allocator tuning for this cell, e.g. {"MALLOC_CONF": "dirty_decay_ms:0"}.
@@ -311,6 +395,16 @@ class RunOutcome:
     @property
     def ok(self) -> bool:
         return self.returncode == 0
+
+    @property
+    def killed_by_oom(self) -> bool:
+        """SIGKILL under a memory limit means the kernel ran out of options.
+
+        Reported distinctly because it is a result, not a malfunction: it says
+        this allocator could not fit this workload in this much memory. It is
+        also why memory.high rather than memory.max carries the pressure.
+        """
+        return self.returncode == -9 and self.spec.limit_bytes is not None
 
     @property
     def record_written(self) -> bool:
@@ -369,7 +463,10 @@ def harness_argv(harness: str | Path, spec: RunSpec) -> list[str]:
         "--expect-allocator", spec.allocator,
     ]
     if spec.limit_bytes is not None:
-        argv += ["--expect-limit", str(spec.limit_bytes)]
+        # The harness verifies the knob that actually carries the pressure and
+        # refuses to record a run whose cgroup does not report it.
+        flag = "--expect-high" if spec.limit_mode == LIMIT_HIGH else "--expect-limit"
+        argv += [flag, str(spec.limit_bytes)]
     return argv + spec.harness_args
 
 
@@ -402,14 +499,18 @@ def build_command(
         return argv
 
     if strategy == SYSTEMD:
-        return [
-            "systemd-run", "--user", "--scope", "-q",
-            "-p", f"MemoryMax={spec.limit_bytes}",
-            # Without this the limit turns into "pages go to swap", which is a
-            # different experiment with a far longer tail.
-            "-p", "MemorySwapMax=0",
-            "--",
-        ] + argv
+        props = []
+        if spec.limit_mode == LIMIT_HIGH:
+            # MemoryHigh throttles and reclaims; MemoryMax sits far above it
+            # only so a runaway cannot take the machine down.
+            props += ["-p", f"MemoryHigh={spec.limit_bytes}",
+                      "-p", f"MemoryMax={int(spec.limit_bytes * 4)}"]
+        else:
+            props += ["-p", f"MemoryMax={spec.limit_bytes}"]
+        # Without this the limit turns into "pages go to swap", which is a
+        # different experiment with a far longer tail.
+        props += ["-p", f"MemorySwapMax={int(spec.limit_bytes * spec.swap_factor)}"]
+        return ["systemd-run", "--user", "--scope", "-q"] + props + ["--"] + argv
 
     if strategy != DIRECT:
         raise RunnerError(
@@ -474,5 +575,6 @@ def run_one(
     # memory.events counters describe this run and nothing else. A cgroup
     # reused across runs would carry its predecessor's counters and the record
     # would report that a limit bound during a run in which it did not.
-    with CgroupLimit(spec.run_id, spec.limit_bytes) as limit:
+    with CgroupLimit(spec.run_id, spec.limit_bytes, spec.limit_mode,
+                     swap_factor=spec.swap_factor) as limit:
         return execute(build_command(harness, spec, strategy, limit.path))

@@ -83,7 +83,12 @@ typedef struct {
     uint64_t target_ops_per_sec;   /* per thread; 0 means closed loop         */
 
     uint64_t outlier_threshold_ns;
-    uint32_t outlier_capacity;     /* per thread                              */
+    /* Per thread. Each slot is 104 bytes and every page is touched at
+     * start-up so that capture never faults, so this is resident memory
+     * charged against the same limit as the heap. 20000 costs about 2 MB per
+     * thread; the earlier default of 200000 cost 20 MB per thread and
+     * displaced the workload it was measuring. */
+    uint32_t outlier_capacity;
     bool     capture_faults;
     uint32_t fault_refresh_ops;    /* how often the fault baseline is renewed */
 
@@ -121,6 +126,18 @@ typedef struct {
 
     uint64_t elapsed_ns;
     uint64_t warmup_elapsed_ns;
+
+    /* What the measuring cost, in resident bytes: outlier buffers, histogram
+     * count arrays and the live-object slot tables.
+     *
+     * Recorded because it is charged to the same memory limit as the heap
+     * under test. An early version sized the merged outlier buffer at capacity
+     * times thread count up front, and the two buffers together came to
+     * 158.7 MB against a 192 MB live set -- so the limit was mostly
+     * constraining the instrument rather than the heap. The report quotes this
+     * next to the footprint results rather than leaving a reader to wonder how
+     * much of the measured footprint was the measuring. */
+    uint64_t instrumentation_bytes;
 
     /* Whole-run page-return totals from the interposer, when preloaded. */
     bool     preload_available;   /* the interposer is loaded                */

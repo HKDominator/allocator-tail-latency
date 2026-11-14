@@ -61,7 +61,7 @@ void atl_workload_config_defaults(atl_workload_config *cfg)
     cfg->lifetime_policy = ATL_LIFETIME_RANDOM;
     cfg->target_ops_per_sec = 0;
     cfg->outlier_threshold_ns = 50 * ATL_NS_PER_US;
-    cfg->outlier_capacity = 100000;
+    cfg->outlier_capacity = 20000;
     cfg->capture_faults = true;
     cfg->fault_refresh_ops = 256;
     cfg->pin_threads = true;
@@ -725,12 +725,17 @@ bool atl_workload_run(const atl_workload_config *cfg,
             ok = false;
         }
     }
-    if (ok && !atl_outliers_init(&out->outliers,
-                                 cfg->outlier_capacity * cfg->threads,
-                                 cfg->outlier_threshold_ns)) {
-        snprintf(errbuf, errlen, "failed to allocate merged outlier buffer");
-        ok = false;
-    }
+    /* The merged outlier buffer is deliberately NOT allocated here.
+     *
+     * Sizing it at capacity x threads up front doubles the instrumentation's
+     * resident footprint for memory that is almost never used: a run captures
+     * a few hundred outliers, not the hundreds of thousands the capacity
+     * allows. Measured on this workload, the two buffers together came to
+     * 158.7 MB against a 192 MB live set -- so the memory limit under test was
+     * mostly constraining the instrument rather than the heap.
+     *
+     * It is allocated after the threads have finished, at exactly the number
+     * of events they actually captured. */
 
     atl_ns t_start = 0;
     if (ok) {
@@ -755,6 +760,35 @@ bool atl_workload_run(const atl_workload_config *cfg,
     if (ok) {
         out->elapsed_ns = atl_now_ns() - t_start;
 
+        /* Size the merged buffer to what was actually captured. */
+        uint64_t captured = 0;
+        for (uint32_t i = 0; i < cfg->threads; i++)
+            captured += states[i].outliers.count;
+        if (captured > UINT32_MAX)
+            captured = UINT32_MAX;
+        if (!atl_outliers_init(&out->outliers, (uint32_t)captured,
+                               cfg->outlier_threshold_ns)) {
+            snprintf(errbuf, errlen, "failed to allocate merged outlier buffer");
+            ok = false;
+        }
+
+        /* What the instrumentation itself cost, so the report can state it
+         * rather than leave a reader to wonder how much of the measured
+         * footprint was the measuring. */
+        out->instrumentation_bytes =
+            (uint64_t)cfg->outlier_capacity * cfg->threads * sizeof(atl_outlier)
+            + captured * sizeof(atl_outlier);
+        for (uint32_t i = 0; i < cfg->threads; i++) {
+            for (int o = 0; o < ATL_OP__COUNT; o++)
+                if (states[i].latency[o])
+                    out->instrumentation_bytes +=
+                        (uint64_t)states[i].latency[o]->counts_len * sizeof(uint64_t);
+            out->instrumentation_bytes +=
+                (uint64_t)states[i].nslots * sizeof(atl_slot);
+        }
+    }
+
+    if (ok) {
         for (uint32_t i = 0; i < cfg->threads; i++) {
             atl_thread_state *st = &states[i];
             for (int o = 0; o < ATL_OP__COUNT; o++) {

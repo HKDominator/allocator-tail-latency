@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import runner
+from .calibrate import Calibration
 from .runner import RunSpec
 
 
@@ -84,6 +85,11 @@ class Campaign:
     workload: dict
     experiments: list[dict]
     output_dir: Path
+    #: Measured unconstrained footprints. When present, mu is a multiple of
+    #: each allocator's own peak RSS rather than of the live-set target, which
+    #: is what makes the degradation curves comparable across allocators whose
+    #: appetites differ by a factor of two.
+    calibration: Calibration | None = None
 
     @classmethod
     def from_file(cls, path: str | Path, output_dir: str | Path | None = None):
@@ -144,10 +150,26 @@ class Campaign:
     def live_target_bytes(self) -> int:
         return int(self.workload.get("live_mb", 256)) << 20
 
+    def limit_bytes_for(self, cell: Cell) -> int | None:
+        """The absolute limit for one cell.
+
+        Relative to the allocator's measured footprint when a calibration is
+        available, and to the live-set target otherwise. The difference is not
+        cosmetic: for the pilot workload glibc holds about 1.95x the live set,
+        so a limit of 1.05x the live set is roughly half what the process needs
+        and the cell dies before producing anything.
+        """
+        if cell.mu is None:
+            return None
+        if self.calibration is not None:
+            limit = self.calibration.limit_for(cell.allocator, cell.mu)
+            if limit is not None:
+                return limit
+        return int(self.live_target_bytes() * cell.mu)
+
     def specs(self) -> list[RunSpec]:
         """Every run, in randomised order."""
         specs: list[RunSpec] = []
-        live = self.live_target_bytes()
 
         for cell in self.cells():
             for rep in range(self.repetitions):
@@ -158,7 +180,9 @@ class Campaign:
                         run_id=run_id,
                         allocator=cell.allocator,
                         out_path=self.output_dir / self.name / f"{run_id}.json",
-                        limit_bytes=None if cell.mu is None else int(live * cell.mu),
+                        limit_bytes=self.limit_bytes_for(cell),
+                        limit_mode=self.workload.get("limit_mode", "max"),
+                        swap_factor=float(self.workload.get("swap_factor", 1.0)),
                         label=cell.describe(),
                         harness_args=args,
                         env=dict(cell.env),
@@ -189,7 +213,7 @@ class Campaign:
             # whole set is still reproducible.
             "--seed", str(self.seed + rep * 7919),
             "--outlier-threshold", str(w.get("outlier_threshold_ns", 50000)),
-            "--outlier-capacity", str(w.get("outlier_capacity", 200000)),
+            "--outlier-capacity", str(w.get("outlier_capacity", 20000)),
             "--fault-refresh", str(w.get("fault_refresh_ops", 256)),
         ]
         if w.get("sizes"):
@@ -200,6 +224,12 @@ class Campaign:
             args.append("--no-pin")
         if not w.get("capture_faults", True):
             args.append("--no-faults")
+
+        if cell.mu is not None:
+            basis = ("measured_footprint" if self.calibration is not None
+                     and cell.allocator in self.calibration.peak_rss
+                     else "live_set")
+            args += ["--mu", f"{cell.mu:g}", "--limit-basis", basis]
 
         if cell.frag_intensity is not None:
             args += [
@@ -270,7 +300,11 @@ def execute(
             # Stopping would lose the runs already done; retrying would hide a
             # systematic problem behind an eventual success.
             detail = outcome.stderr.strip().splitlines()
-            emit(f"{prefix} FAILED {spec.describe()} (exit {outcome.returncode})")
+            if outcome.killed_by_oom:
+                emit(f"{prefix} KILLED {spec.describe()} -- the kernel could not "
+                     f"fit this workload in this limit")
+            else:
+                emit(f"{prefix} FAILED {spec.describe()} (exit {outcome.returncode})")
             for line in detail[-4:]:
                 emit(f"          {line}")
 

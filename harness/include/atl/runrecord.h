@@ -90,6 +90,14 @@ typedef struct {
     double   final_fragmentation;
     bool     final_fragmentation_valid;
 
+    /* The pressure axis as the campaign meant it. Carried rather than derived:
+     * the harness sees only an absolute byte count, and dividing it by the
+     * live-set target downstream gives the wrong number whenever the limit was
+     * computed from the allocator's measured footprint instead -- which is
+     * exactly the case the axis exists for. Negative means no limit. */
+    double      mu;
+    const char *limit_basis;
+
     const char *preload_version;
     bool        preload_available;
     bool        preload_effective;
@@ -110,7 +118,8 @@ void atl_runrecord_write(const atl_runrecord *rec, FILE *out);
  * harness before writing, so the verdict travels with the data. */
 bool atl_runrecord_assess(const atl_workload_result *result,
                           const atl_cgroup *cgroup,
-                          uint64_t intended_limit_bytes,
+                          uint64_t intended_max_bytes,
+                          uint64_t intended_high_bytes,
                           const char **reason_out);
 
 #endif /* ATL_RUNRECORD_H */

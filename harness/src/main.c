@@ -79,13 +79,25 @@ static void usage(FILE *out)
 "\n"
 "Attribution:\n"
 "  --outlier-threshold NS   capture samples at or above this (default 50000)\n"
-"  --outlier-capacity N     per-thread capture slots (default 100000)\n"
+"  --outlier-capacity N     per-thread capture slots (default 20000). Each\n"
+"                           slot is 104 resident bytes, charged against the\n"
+"                           same memory limit as the heap under test.\n"
 "  --no-faults              skip per-thread fault counters\n"
 "  --fault-refresh N        operations between fault baselines (default 256)\n"
 "\n"
 "Verification:\n"
 "  --expect-allocator NAME  fail if the running allocator is not this one\n"
-"  --expect-limit BYTES     fail if the cgroup limit in force differs\n"
+"  --expect-limit BYTES     fail unless memory.max in force matches\n"
+"  --expect-high BYTES      fail unless memory.high in force matches.\n"
+"                           memory.high is what the campaign drives pressure\n"
+"                           with: it throttles and reclaims rather than\n"
+"                           killing, so a tight cell still yields a\n"
+"                           distribution instead of a corpse.\n"
+"  --mu VALUE               the pressure-axis value this limit represents\n"
+"  --limit-basis NAME       what the limit is a multiple of: live_set or\n"
+"                           measured_footprint. Recorded verbatim, because\n"
+"                           the harness sees only an absolute byte count and\n"
+"                           cannot derive the ratio the campaign intended.\n"
 "\n"
 "Output:\n"
 "  --out PATH               write the run record here (default stdout)\n"
@@ -112,6 +124,15 @@ typedef struct {
     const char *label;
     const char *expect_allocator;
     uint64_t    expect_limit;
+    uint64_t    expect_high;
+    /* The pressure axis as the campaign meant it: the limit divided by
+     * whatever basis it was computed from. The harness cannot derive this --
+     * it sees only an absolute byte count -- so it is told, and records it
+     * verbatim. Deriving it downstream from the live-set target would give a
+     * different number whenever the basis is the allocator's measured
+     * footprint, which is exactly when the axis matters most. */
+    double      mu;
+    const char *limit_basis;
     bool        quiet;
 } atl_options;
 
@@ -145,7 +166,7 @@ enum {
     OPT_REALLOC, OPT_TOUCH, OPT_RATE, OPT_SEED, OPT_NO_PIN,
     OPT_FRAG_INTENSITY, OPT_FRAG_RETAIN, OPT_FRAG_FOOTPRINT,
     OPT_OUTLIER_THRESHOLD, OPT_OUTLIER_CAPACITY, OPT_NO_FAULTS, OPT_FAULT_REFRESH,
-    OPT_EXPECT_ALLOCATOR, OPT_EXPECT_LIMIT,
+    OPT_EXPECT_ALLOCATOR, OPT_EXPECT_LIMIT, OPT_EXPECT_HIGH, OPT_MU, OPT_BASIS,
     OPT_OUT, OPT_RUN_ID, OPT_LABEL, OPT_QUIET
 };
 
@@ -175,6 +196,9 @@ static const struct option long_options[] = {
     {"fault-refresh",      required_argument, NULL, OPT_FAULT_REFRESH},
     {"expect-allocator",   required_argument, NULL, OPT_EXPECT_ALLOCATOR},
     {"expect-limit",       required_argument, NULL, OPT_EXPECT_LIMIT},
+    {"expect-high",        required_argument, NULL, OPT_EXPECT_HIGH},
+    {"mu",                 required_argument, NULL, OPT_MU},
+    {"limit-basis",        required_argument, NULL, OPT_BASIS},
     {"out",                required_argument, NULL, OPT_OUT},
     {"run-id",             required_argument, NULL, OPT_RUN_ID},
     {"label",              required_argument, NULL, OPT_LABEL},
@@ -196,6 +220,9 @@ static bool parse_options(int argc, char **argv, atl_options *opt)
     opt->label = "";
     opt->expect_allocator = NULL;
     opt->expect_limit = ATL_CGROUP_UNLIMITED;
+    opt->expect_high = ATL_CGROUP_UNLIMITED;
+    opt->mu = -1.0;
+    opt->limit_basis = "";
     opt->quiet = false;
 
     int c;
@@ -310,6 +337,17 @@ static bool parse_options(int argc, char **argv, atl_options *opt)
         case OPT_EXPECT_LIMIT:
             if (!parse_u64_arg(optarg, "--expect-limit", &u)) return false;
             opt->expect_limit = u;
+            break;
+        case OPT_EXPECT_HIGH:
+            if (!parse_u64_arg(optarg, "--expect-high", &u)) return false;
+            opt->expect_high = u;
+            break;
+        case OPT_MU:
+            if (!parse_double_arg(optarg, "--mu", &d)) return false;
+            opt->mu = d;
+            break;
+        case OPT_BASIS:
+            opt->limit_basis = optarg;
             break;
 
         case OPT_OUT:
@@ -529,7 +567,8 @@ int main(int argc, char **argv)
 
     /* 6. Assess and record. */
     const char *reason = NULL;
-    bool usable = atl_runrecord_assess(&result, &cgroup, opt.expect_limit, &reason);
+    bool usable = atl_runrecord_assess(&result, &cgroup, opt.expect_limit,
+                                       opt.expect_high, &reason);
 
     atl_environment env;
     atl_environment_capture(&env);
@@ -556,6 +595,8 @@ int main(int argc, char **argv)
     rec.sizedist = dist;
     rec.final_fragmentation = final_phi;
     rec.final_fragmentation_valid = final_phi_valid;
+    rec.mu = opt.mu;
+    rec.limit_basis = opt.limit_basis;
     rec.preload_available = preload_available;
     rec.preload_effective = preload_effective;
     rec.preload_version = (preload_available && atl_preload_version)

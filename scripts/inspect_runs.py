@@ -43,9 +43,17 @@ def main() -> int:
         print("no run records found", file=sys.stderr)
         return 1
 
+    shown = 0
     for path in files:
         with open(path, encoding="utf-8") as fh:
             rec = json.load(fh)
+
+        # A results tree also holds calibration summaries and other JSON that
+        # is not a run record. Printing those as if they were produces rows of
+        # zeroes that look like failed runs.
+        if not isinstance(rec, dict) or rec.get("schema") != "atl-runrecord-1":
+            continue
+        shown += 1
 
         cg = rec.get("cgroup", {})
         delta = rec.get("cgroup_delta", {})
@@ -85,8 +93,15 @@ def main() -> int:
         print(f"  outcome      {result.get('ops_total', 0):,} ops,"
               f" {result.get('allocation_failures', 0)} allocation failures,"
               f" {result.get('outliers', {}).get('captured', 0)} outliers captured")
+        instr = result.get("instrumentation_bytes")
+        if instr:
+            print(f"  instrument   {instr / (1 << 20):.1f} MB of buffers, charged "
+                  f"against the same limit as the heap")
         print()
 
+    if not shown:
+        print("none of those files is a run record", file=sys.stderr)
+        return 1
     return 0
 
 

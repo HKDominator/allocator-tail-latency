@@ -36,8 +36,10 @@
     "sizes": "0.55:lognormal(96,1.1);0.25:uniform(256,4096);0.12:fixed(64);0.08:uniform(8192,131072)",
     "touch": 1.0,
     "outlier_threshold_ns": 50000,
-    "outlier_capacity": 200000,
+    "outlier_capacity": 20000,
     "fault_refresh_ops": 256,
+    "limit_mode": "max",
+    "swap_factor": 1.0,
     "frag_retain": 0.5,
     "frag_footprint_mb": 192,
     "pin_threads": true,
@@ -70,7 +72,7 @@
         "not."
       ],
       "allocators": ["glibc", "jemalloc", "tcmalloc", "mimalloc"],
-      "mu": [1.5, 1.25, 1.1],
+      "mu": [1.2, 1.0, 0.9],
       "frag_intensity": [null],
       "threads": [4],
       "cross_thread_free": [0.0]
@@ -89,7 +91,7 @@
         "differ only in whether the survivors are contiguous or interleaved."
       ],
       "allocators": ["glibc", "jemalloc", "tcmalloc", "mimalloc"],
-      "mu": [1.5, 1.1],
+      "mu": [1.2, 0.9],
       "frag_intensity": [0.0, 1.0],
       "threads": [4],
       "cross_thread_free": [0.0]
@@ -126,7 +128,7 @@
         "as an explicit condition rather than left implicit."
       ],
       "allocators": ["jemalloc"],
-      "mu": [1.1],
+      "mu": [0.9],
       "frag_intensity": [1.0],
       "threads": [4],
       "cross_thread_free": [0.0],

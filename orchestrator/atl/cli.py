@@ -17,7 +17,8 @@ import statistics
 import sys
 from pathlib import Path
 
-from . import analyze, campaign as campaign_mod, record as record_mod, runner
+from . import analyze, calibrate as calibrate_mod
+from . import campaign as campaign_mod, record as record_mod, runner
 
 
 def cmd_check(args) -> int:
@@ -56,8 +57,56 @@ def cmd_check(args) -> int:
     return 0
 
 
+def cmd_calibrate(args) -> int:
+    """Measure each allocator's unconstrained footprint.
+
+    Run before a pressure campaign. The limits are multiples of what each
+    allocator actually used, not of what the application asked for, because
+    those differ by nearly a factor of two and a limit set from the latter can
+    be below what the process needs to exist at all.
+    """
+    camp = campaign_mod.Campaign.from_file(args.config, args.output)
+    allocators = sorted({c.allocator for c in camp.cells()})
+
+    print(f"calibrating {len(allocators)} allocators on the {camp.name} workload")
+    cal = calibrate_mod.measure(
+        allocators,
+        harness=args.harness,
+        interposer=args.interposer,
+        workload=camp.workload,
+        output_dir=Path(args.output) / camp.name / "calibration",
+        repetitions=args.repetitions,
+        on_event=lambda m: print(m, flush=True),
+    )
+
+    out = Path(args.calibration or Path(args.output) / camp.name / "calibration.json")
+    cal.save(out)
+    print()
+    print(cal.describe())
+    print()
+    print(f"written to {out}")
+    return 0 if cal.peak_rss else 1
+
+
 def cmd_run(args) -> int:
     camp = campaign_mod.Campaign.from_file(args.config, args.output)
+
+    # Limits relative to measured footprint where a calibration exists.
+    cal_path = Path(args.calibration or Path(args.output) / camp.name / "calibration.json")
+    needs_limit = any(c.mu is not None for c in camp.cells())
+    if cal_path.exists():
+        camp.calibration = calibrate_mod.Calibration.load(cal_path)
+        print(f"using calibration from {cal_path}")
+        for name in sorted(camp.calibration.peak_rss):
+            print(f"  {name:10s} peak RSS "
+                  f"{camp.calibration.peak_rss[name] / (1 << 20):.0f} MB "
+                  f"({camp.calibration.footprint_ratio[name]:.2f}x live set)")
+        print()
+    elif needs_limit:
+        print(f"warning: no calibration at {cal_path}; limits will be multiples "
+              f"of the live-set target, which for this workload is roughly half "
+              f"what an allocator actually needs. Run 'atl calibrate' first.")
+        print()
 
     strategy, why = runner.memory_limit_strategy()
     supported = strategy is not None
@@ -204,9 +253,18 @@ def main(argv=None) -> int:
     p = sub.add_parser("check", help="report what this machine can measure")
     p.set_defaults(func=cmd_check)
 
+    p = sub.add_parser("calibrate",
+                       help="measure unconstrained footprint per allocator")
+    p.add_argument("config")
+    p.add_argument("--output", default="results")
+    p.add_argument("--calibration", default=None)
+    p.add_argument("--repetitions", type=int, default=2)
+    p.set_defaults(func=cmd_calibrate)
+
     p = sub.add_parser("run", help="execute a campaign")
     p.add_argument("config")
     p.add_argument("--output", default="results")
+    p.add_argument("--calibration", default=None)
     p.add_argument("--no-resume", action="store_true",
                    help="re-run cells whose records already exist")
     p.add_argument("--dry-run", action="store_true",

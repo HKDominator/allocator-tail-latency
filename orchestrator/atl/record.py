@@ -82,17 +82,30 @@ class Record:
 
     @property
     def mu(self) -> float | None:
-        """The limit as a multiple of the live-set target.
+        """The pressure axis: the limit as a multiple of its basis.
 
-        This is the pressure axis. It is normalised rather than absolute so
-        that one point on the axis means the same thing for allocators whose
-        footprints differ -- which is the whole reason the axis is expressed
-        this way in the research plan.
+        Taken from what the campaign recorded rather than recomputed. The
+        limit is normally a multiple of the allocator's own measured
+        footprint, so dividing the byte count by the live-set target here
+        would give a different and misleading number -- 0.904 where the
+        campaign meant 0.8.
+
+        Recomputation against the live-set target is kept only as a fallback
+        for records written before the axis was recorded explicitly.
         """
+        recorded = self.raw.get("pressure", {}).get("mu")
+        if recorded is not None:
+            return float(recorded)
+
         limit = self.limit_bytes
         if limit is None or not self.live_target_bytes:
             return None
         return limit / self.live_target_bytes
+
+    @property
+    def limit_basis(self) -> str:
+        """What the limit is a multiple of: measured_footprint or live_set."""
+        return self.raw.get("pressure", {}).get("basis", "none")
 
     @property
     def cgroup_version(self) -> str:
@@ -213,17 +226,44 @@ def load(path: str | Path) -> Record:
     return rec
 
 
-def load_all(directory: str | Path, pattern: str = "*.json") -> list[Record]:
-    """Load every record under ``directory``, newest path order being
-    irrelevant -- runs are identified by their contents, not their filenames."""
+def load_all(
+    directory: str | Path,
+    pattern: str = "*.json",
+    skip_dirs: tuple[str, ...] = ("calibration",),
+) -> list[Record]:
+    """Load every run record under ``directory``.
+
+    Files that are JSON but are not run records -- a calibration summary, a
+    campaign definition someone left in the results tree -- are skipped by
+    looking at the schema field. A file that *is* a run record and cannot be
+    parsed is raised, never skipped: a campaign quietly missing cells would
+    produce a table that looks complete.
+
+    Calibration runs are excluded by default. They are legitimate unconstrained
+    runs, but they are made with attribution switched off and a different
+    outlier configuration, so pooling them with the baseline cells would mix
+    two different measurement setups into one distribution.
+    """
     directory = Path(directory)
     records = []
+
     for path in sorted(directory.rglob(pattern)):
+        if any(part in skip_dirs for part in path.parts):
+            continue
+        try:
+            with path.open("r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{path}: not valid JSON ({exc})") from exc
+
+        if not isinstance(raw, dict) or raw.get("schema") != SCHEMA:
+            continue  # not a run record
+
         try:
             records.append(load(path))
-        except (json.JSONDecodeError, KeyError) as exc:
-            # A record that cannot be parsed is reported, never skipped
-            # silently: a campaign quietly missing cells would produce a table
-            # that looks complete.
-            raise ValueError(f"{path}: not a usable run record ({exc})") from exc
+        except KeyError as exc:
+            raise ValueError(
+                f"{path}: claims to be a run record but is missing {exc}"
+            ) from exc
+
     return records

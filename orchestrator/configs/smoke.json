@@ -22,7 +22,7 @@
     "sizes": "0.7:uniform(64,2048);0.3:fixed(4096)",
     "touch": 1.0,
     "outlier_threshold_ns": 50000,
-    "outlier_capacity": 20000,
+    "outlier_capacity": 5000,
     "pin_threads": false,
     "frag_retain": 0.5,
     "frag_footprint_mb": 32
