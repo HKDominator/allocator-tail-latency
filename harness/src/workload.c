@@ -737,8 +737,22 @@ bool atl_workload_run(const atl_workload_config *cfg,
      * It is allocated after the threads have finished, at exactly the number
      * of events they actually captured. */
 
+    /* Page-return counters are a delta across the measured phase alone.
+     *
+     * Process totals would include the start-up probe's own map and unmap,
+     * everything the preconditioner did, and the harness's own buffer
+     * allocations -- so glibc, which the interposer cannot see at all, showed
+     * one mmap and one munmap and was credited with managing pages purely
+     * because the instrument had allocated something. The snapshot is taken
+     * immediately before the worker threads start and read immediately after
+     * they join, so only what the allocator did while being measured counts. */
+    atl_preload_counters preload_before;
+    memset(&preload_before, 0, sizeof(preload_before));
+
     atl_ns t_start = 0;
     if (ok) {
+        if (atl_preload_process_counters)
+            atl_preload_process_counters(&preload_before);
         t_start = atl_now_ns();
         for (uint32_t i = 0; i < cfg->threads; i++) {
             if (pthread_create(&tids[i], NULL, thread_main, &states[i]) != 0) {
@@ -759,6 +773,20 @@ bool atl_workload_run(const atl_workload_config *cfg,
 
     if (ok) {
         out->elapsed_ns = atl_now_ns() - t_start;
+
+        /* Read the page-return counters here, before the merged outlier
+         * buffer is allocated: that allocation is the instrument's, not the
+         * workload's, and under glibc it is large enough to become an mmap. */
+        if (atl_preload_process_counters) {
+            atl_preload_counters totals;
+            atl_preload_process_counters(&totals);
+#define ATL_PRELOAD_DELTA(field)     ((totals.field >= preload_before.field)         ? totals.field - preload_before.field : 0)
+            out->mmap_calls = ATL_PRELOAD_DELTA(mmap_calls);
+            out->munmap_calls = ATL_PRELOAD_DELTA(munmap_calls);
+            out->madvise_calls = ATL_PRELOAD_DELTA(madvise_calls);
+            out->madvise_dontneed_calls = ATL_PRELOAD_DELTA(madvise_dontneed_calls);
+#undef ATL_PRELOAD_DELTA
+        }
 
         /* Size the merged buffer to what was actually captured. */
         uint64_t captured = 0;
@@ -814,15 +842,7 @@ bool atl_workload_run(const atl_workload_config *cfg,
         }
 
         out->preload_available = atl_preload_available();
-        out->preload_effective = out->preload_available && atl_preload_probe_effective();
-        if (atl_preload_process_counters) {
-            atl_preload_counters totals;
-            atl_preload_process_counters(&totals);
-            out->mmap_calls = totals.mmap_calls;
-            out->munmap_calls = totals.munmap_calls;
-            out->madvise_calls = totals.madvise_calls;
-            out->madvise_dontneed_calls = totals.madvise_dontneed_calls;
-        }
+        out->preload_wired = out->preload_available && atl_preload_probe_wired();
     }
 
     for (uint32_t i = 0; i < cfg->threads; i++) {

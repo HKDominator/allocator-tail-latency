@@ -503,10 +503,11 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
         )
     if not any_attribution:
         notes.append(
-            "page-return attribution was unavailable for every run in this "
-            "group: glibc routes mmap through an internal alias that symbol "
-            "interposition cannot reach, so a zero page_return share here "
-            "means 'not observable', not 'did not happen'"
+            "no run in this group had observable page returns, so a zero "
+            "page_return share here means 'not observable', not 'did not "
+            "happen'. Either the allocator bypasses libc -- glibc calls mmap "
+            "through an internal alias that symbol interposition cannot reach "
+            "-- or it managed no pages during the run"
         )
     if dropped_any:
         notes.append(

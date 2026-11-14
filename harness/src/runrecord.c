@@ -255,12 +255,19 @@ void atl_runrecord_write(const atl_runrecord *rec, FILE *out)
     atl_json_key(&j, "interposer");
     atl_json_object_begin(&j);
     atl_json_kv_bool(&j, "available", rec->preload_available);
-    /* Loaded is not the same as effective: glibc routes mmap through an
-     * internal alias that symbol interposition cannot reach, so page-return
-     * attribution is unavailable for it. Recording the distinction stops the
-     * analysis reading "no page returns observed" as "no page returns
-     * happened". */
-    atl_json_kv_bool(&j, "effective", rec->preload_effective);
+    atl_json_kv_bool(&j, "wired", rec->preload_wired);
+    /* Whether this allocator is visible to the interposer is a measurement
+     * over the whole run, not a capability tested in advance. An absence
+     * means either that the allocator bypasses libc -- glibc calls mmap
+     * through an internal alias that symbol interposition cannot reach -- or
+     * that it managed no pages at all during the run. Reporting it next to
+     * the wired flag keeps "no page returns observed" from being read as "no
+     * page returns happened". */
+    atl_json_kv_bool(&j, "observed_events",
+                     rec->workload_result != NULL &&
+                     (rec->workload_result->mmap_calls
+                      + rec->workload_result->munmap_calls
+                      + rec->workload_result->madvise_calls) > 0);
     atl_json_kv_str(&j, "version", rec->preload_version ? rec->preload_version : "");
     atl_json_object_end(&j);
 

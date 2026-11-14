@@ -100,7 +100,7 @@ typedef struct {
 
     const char *preload_version;
     bool        preload_available;
-    bool        preload_effective;
+    bool        preload_wired;
 
     /* Whether the harness considers this run usable. A run can complete and
      * still be unusable -- histogram overflow, dropped outliers, a memory

@@ -486,7 +486,7 @@ int main(int argc, char **argv)
 
     /* 3. Is page-return attribution available for this allocator? */
     bool preload_available = atl_preload_available();
-    bool preload_effective = preload_available && atl_preload_probe_effective();
+    bool preload_wired = preload_available && atl_preload_probe_wired();
 
     atl_cgroup cgroup;
     atl_cgroup_detect(&cgroup);
@@ -598,7 +598,7 @@ int main(int argc, char **argv)
     rec.mu = opt.mu;
     rec.limit_basis = opt.limit_basis;
     rec.preload_available = preload_available;
-    rec.preload_effective = preload_effective;
+    rec.preload_wired = preload_wired;
     rec.preload_version = (preload_available && atl_preload_version)
                         ? atl_preload_version() : "";
     rec.usable = usable;

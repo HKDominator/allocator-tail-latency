@@ -141,7 +141,13 @@ typedef struct {
 
     /* Whole-run page-return totals from the interposer, when preloaded. */
     bool     preload_available;   /* the interposer is loaded                */
-    bool     preload_effective;   /* ...and this allocator routes through it */
+    bool     preload_wired;       /* ...and a direct mmap is counted          */
+    /* Whether this allocator is visible to the interposer is not a flag but a
+     * measurement: the page-return totals below. Zero means either that the
+     * allocator bypasses libc (glibc does) or that it managed no pages during
+     * the run (tcmalloc, when the workload fits in sbrk). Keeping the wired
+     * flag separate from the totals is what stops "no page returns observed"
+     * being read as "no page returns happened". */
     uint64_t mmap_calls;
     uint64_t munmap_calls;
     uint64_t madvise_calls;

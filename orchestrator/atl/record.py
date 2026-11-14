@@ -112,15 +112,35 @@ class Record:
         return self.raw.get("cgroup", {}).get("version", "none")
 
     @property
-    def attribution_available(self) -> bool:
-        """Whether page-return attribution means anything for this run.
+    def interposer_wired(self) -> bool:
+        """Whether the interposition mechanism itself works in this run.
 
-        glibc routes mmap through an internal alias that symbol interposition
-        cannot reach, so its page-return counters read zero whether or not it
-        returned any pages. Treating that as a measurement would make glibc
-        look like an allocator that never releases memory.
+        Established by mapping and unmapping a page directly at start-up, so
+        it is independent of what any allocator does.
         """
-        return bool(self.raw.get("interposer", {}).get("effective", False))
+        return bool(self.raw.get("interposer", {}).get("wired", False))
+
+    @property
+    def page_events_observed(self) -> bool:
+        """Whether this allocator was seen managing pages through libc."""
+        interposer = self.raw.get("interposer", {})
+        if "observed_events" in interposer:
+            return bool(interposer["observed_events"])
+        # Older records carried a single conflated flag.
+        return bool(interposer.get("effective", False))
+
+    @property
+    def attribution_available(self) -> bool:
+        """Whether a zero page-return share from this run means anything.
+
+        It means "this allocator released nothing" only when the mechanism is
+        wired up AND the allocator is one that routes page management through
+        libc. glibc calls mmap through an internal alias that symbol
+        interposition cannot reach, so its counters read zero regardless;
+        treating that as a measurement would portray glibc as an allocator
+        that never releases memory.
+        """
+        return self.interposer_wired and self.page_events_observed
 
     @property
     def ops_total(self) -> int:

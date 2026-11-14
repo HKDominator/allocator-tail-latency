@@ -53,25 +53,30 @@ static inline bool atl_preload_available(void)
     return atl_preload_thread_counters != NULL;
 }
 
-/* Whether the allocator currently in force actually routes its page
- * management through the interposed symbols.
+/* Whether the interposition mechanism is wired up at all.
  *
- * Being loaded is not the same as being effective. Allocators that ship as
- * separate shared objects -- jemalloc, tcmalloc, mimalloc -- call mmap,
- * munmap and madvise through the PLT, so the interposer sees every one of
- * them and page-return attribution is exact and per call. glibc's built-in
- * malloc calls mmap through an internal hidden alias that symbol
- * interposition cannot reach, so it sees none.
+ * Distinct from the question of whether a given allocator routes its page
+ * management through libc, and the two were conflated in the first version of
+ * this code with results that would have been reported as fact.
  *
- * Verified on this platform: a 64 MB allocation under glibc moves
- * mallinfo2().hblks from 0 to 1 and hblkhd to 67112960 bytes -- the mapping
- * certainly happened -- while the interposer records zero mmap calls.
+ * This probe maps and unmaps a page directly. If that is not counted, nothing
+ * else will be either, whatever allocator is loaded.
  *
- * Reporting zero page returns in that case would be a false measurement
- * rather than a missing one, so the harness probes once at start-up with a
- * large allocation and records the answer. The report states the asymmetry
- * instead of silently comparing an attributed allocator against an
- * unattributed one. */
-bool atl_preload_probe_effective(void);
+ * Whether a particular allocator is *visible* to the interposer is a separate
+ * question with a separate answer, measured over the whole run rather than
+ * guessed in advance:
+ *
+ *   jemalloc  visible -- hundreds of MADV_DONTNEED calls per run are counted
+ *   mimalloc  visible -- maps and purges through libc
+ *   tcmalloc  no events observed on this workload: gperftools prefers sbrk
+ *             and releases only when asked, so an absence here is a property
+ *             of the allocator, not of the instrument
+ *   glibc     invisible -- calls mmap through an internal alias that symbol
+ *             interposition cannot reach, verified against mallinfo2
+ *
+ * The run record carries both facts separately so that "no page returns
+ * observed" is never silently read as "no page returns happened". */
+bool atl_preload_probe_wired(void);
+
 
 #endif /* ATL_PRELOAD_API_H */

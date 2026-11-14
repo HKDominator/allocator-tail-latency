@@ -1,19 +1,20 @@
-/* Start-up probe: is page-return attribution actually available this run?
+/* Start-up probe: is the interposition mechanism wired up this run?
  *
- * See the comment on atl_preload_probe_effective in preload_api.h for why
- * "the interposer is loaded" and "the interposer can see this allocator" are
- * different questions.
+ * See the comment on atl_preload_probe_wired in preload_api.h for why "the
+ * mechanism is wired up" and "this allocator is visible to it" are different
+ * questions that must not be answered by the same test.
  *
- * The probe runs once, before any measurement, and its cost is irrelevant --
- * one large allocation and free during setup.
+ * The probe runs once, before any measurement, and costs one map and one
+ * unmap.
  */
 #define _GNU_SOURCE
 #include "atl/preload_api.h"
 
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
-bool atl_preload_probe_effective(void)
+bool atl_preload_probe_wired(void)
 {
     if (!atl_preload_available())
         return false;
@@ -22,19 +23,32 @@ bool atl_preload_probe_effective(void)
     if (!c)
         return false;
 
-    const uint64_t before = c->mmap_calls;
+    const uint64_t mmap_before = c->mmap_calls;
+    const uint64_t munmap_before = c->munmap_calls;
 
-    /* 64 MB is far above the mmap threshold of every allocator under test, so
-     * an allocator whose mappings are visible must produce at least one mmap
-     * here. Touching the memory makes sure the mapping is really established
-     * rather than deferred. */
-    const size_t probe_size = 64u << 20;
-    void *p = malloc(probe_size);
-    if (!p)
+    /* Map and unmap directly, NOT through malloc.
+     *
+     * The first version of this probe allocated 64 MB and asked whether that
+     * caused an mmap. It does not, for most allocators: jemalloc and mimalloc
+     * map large regions up front and serve a 64 MB request out of address
+     * space they already hold, so the probe saw nothing and the harness
+     * concluded that interposition did not work for them. It was about to
+     * report page-return attribution as unavailable for the very allocators
+     * where it works best -- jemalloc issues hundreds of MADV_DONTNEED calls
+     * per run and every one of them was being counted correctly.
+     *
+     * The question this probe should answer is narrower and has a definite
+     * answer: is the interposition mechanism wired up at all? A direct mmap
+     * must be seen, whatever any allocator does. Whether a particular
+     * allocator routes its page management through libc is then a measurement
+     * made over the whole run, not a capability tested in advance. */
+    const size_t probe_size = 1u << 20;
+    void *p = mmap(NULL, probe_size, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED)
         return false;
 
-    memset(p, 0xA5, probe_size);
-    free(p);
+    munmap(p, probe_size);
 
-    return c->mmap_calls > before;
+    return c->mmap_calls > mmap_before && c->munmap_calls > munmap_before;
 }

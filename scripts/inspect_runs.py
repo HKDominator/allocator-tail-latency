@@ -64,7 +64,9 @@ def main() -> int:
 
         print(f"{rec.get('run_id', os.path.basename(path))}")
         print(f"  allocator    {alloc.get('name')} {alloc.get('version')}"
-              f"   interposer effective: {rec.get('interposer', {}).get('effective')}")
+              f"   interposer wired: {rec.get('interposer', {}).get('wired')}"
+              f", page events seen: "
+              f"{rec.get('interposer', {}).get('observed_events')}")
         print(f"  cgroup       {cg.get('version')}  limit {mb(cg.get('limit_bytes'))}"
               f"   usable: {rec.get('usable')}"
               + (f"  ({rec.get('unusable_reason')})" if not rec.get("usable") else ""))
