@@ -37,6 +37,7 @@ add_library(atl_core STATIC
   harness/src/outliers.c
   harness/src/workload.c
   harness/src/preload_probe.c
+  harness/src/precondition.c
 )
 target_include_directories(atl_core PUBLIC harness/include)
 target_link_libraries(atl_core PUBLIC Threads::Threads m)
@@ -69,6 +70,7 @@ set(ATL_TESTS
   test_cgroup
   test_outliers
   test_workload
+  test_precondition
 )
 
 foreach(t IN LISTS ATL_TESTS)
