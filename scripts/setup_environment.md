@@ -82,6 +82,40 @@ cat /sys/fs/cgroup/cgroup.controllers     # must list: memory
 systemd-run --user --scope -p MemoryMax=512M -- true
 ```
 
+### Keep the user systemd manager running
+
+With cgroup v2 in place there is still one obstacle, and it is not obvious.
+
+Every WSL shell starts in `/init.scope`, outside the subtree systemd delegates
+to the user. Cgroup v2's delegation rule requires write access to the *common
+ancestor* of the source and destination cgroups to migrate a process, and the
+common ancestor of `/init.scope` and the user slice is the root cgroup. So a
+process started this way cannot move itself into a limited cgroup; the write to
+`cgroup.procs` fails with a bare `I/O error`.
+
+`systemd-run --user` works around this, because the user's systemd manager
+*creates* the process inside the scope rather than migrating an existing one
+across the boundary. But that manager is socket-activated and stops again when
+idle, which makes a long campaign fail intermittently: the mechanism is
+available when the campaign starts and gone two cells later.
+
+Enabling lingering keeps it running:
+
+```sh
+sudo loginctl enable-linger "$USER"
+```
+
+Verify:
+
+```sh
+loginctl show-user "$USER" -p Linger     # Linger=yes
+systemctl is-active "user@$(id -u).service"
+```
+
+The orchestrator detects which of the two mechanisms works and says so in
+`python3 -m atl check`; it refuses to start a campaign that needs a limit when
+neither does, rather than quietly measuring an unconstrained heap.
+
 ### On a normal Linux distribution
 
 Anything systemd-based since roughly 2021 already boots cgroup v2 unified. If
