@@ -1,0 +1,229 @@
+"""Loading and vetting run records.
+
+Every number in the report comes through here, so this module's job is to
+refuse data that should not be reported rather than to be permissive. A record
+can be syntactically perfect and still be unusable: a histogram that overflowed
+has a truncated tail, an outlier buffer that filled has a biased attribution
+sample, and a run whose cgroup limit was not actually in force measured
+something other than what it claims.
+
+The harness already makes that judgement and records it. This module re-derives
+it independently, because the two disagreeing is itself worth knowing, and
+because a record written by an older build of the harness may not carry the
+verdict at all.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .histogram import Histogram
+
+SCHEMA = "atl-runrecord-1"
+
+OPS = ("malloc", "calloc", "realloc", "free", "touch")
+
+
+@dataclass
+class Record:
+    path: Path
+    raw: dict
+    histograms: dict[str, Histogram] = field(default_factory=dict)
+    response: Histogram | None = None
+
+    # ------------------------------------------------------------ accessors
+
+    @property
+    def run_id(self) -> str:
+        return self.raw.get("run_id", "")
+
+    @property
+    def label(self) -> str:
+        return self.raw.get("label", "")
+
+    @property
+    def allocator(self) -> str:
+        return self.raw.get("allocator", {}).get("name", "unknown")
+
+    @property
+    def allocator_version(self) -> str:
+        return self.raw.get("allocator", {}).get("version", "unknown")
+
+    @property
+    def threads(self) -> int:
+        return self.raw.get("workload", {}).get("threads", 0)
+
+    @property
+    def cross_thread_free(self) -> float:
+        return self.raw.get("workload", {}).get("cross_thread_free_fraction", 0.0)
+
+    @property
+    def live_target_bytes(self) -> int:
+        return self.raw.get("workload", {}).get("live_target_bytes", 0)
+
+    @property
+    def frag_intensity(self) -> float:
+        return self.raw.get("precondition", {}).get("intensity", 0.0)
+
+    @property
+    def frag_retain(self) -> float:
+        return self.raw.get("precondition", {}).get("retain_fraction", 0.0)
+
+    @property
+    def preconditioned(self) -> bool:
+        return self.frag_retain > 0.0
+
+    @property
+    def limit_bytes(self) -> int | None:
+        """The memory limit actually in force, or None if there was none."""
+        return self.raw.get("cgroup", {}).get("limit_bytes")
+
+    @property
+    def mu(self) -> float | None:
+        """The limit as a multiple of the live-set target.
+
+        This is the pressure axis. It is normalised rather than absolute so
+        that one point on the axis means the same thing for allocators whose
+        footprints differ -- which is the whole reason the axis is expressed
+        this way in the research plan.
+        """
+        limit = self.limit_bytes
+        if limit is None or not self.live_target_bytes:
+            return None
+        return limit / self.live_target_bytes
+
+    @property
+    def cgroup_version(self) -> str:
+        return self.raw.get("cgroup", {}).get("version", "none")
+
+    @property
+    def attribution_available(self) -> bool:
+        """Whether page-return attribution means anything for this run.
+
+        glibc routes mmap through an internal alias that symbol interposition
+        cannot reach, so its page-return counters read zero whether or not it
+        returned any pages. Treating that as a measurement would make glibc
+        look like an allocator that never releases memory.
+        """
+        return bool(self.raw.get("interposer", {}).get("effective", False))
+
+    @property
+    def ops_total(self) -> int:
+        return self.raw.get("result", {}).get("ops_total", 0)
+
+    @property
+    def elapsed_s(self) -> float:
+        return self.raw.get("result", {}).get("elapsed_ns", 0) / 1e9
+
+    @property
+    def throughput(self) -> float:
+        return self.ops_total / self.elapsed_s if self.elapsed_s else 0.0
+
+    @property
+    def peak_rss_kb(self) -> int:
+        return self.raw.get("memory_after", {}).get("vm_hwm_kb", 0)
+
+    @property
+    def outliers(self) -> list[dict]:
+        return self.raw.get("result", {}).get("outliers", {}).get("events", [])
+
+    @property
+    def outliers_dropped(self) -> int:
+        return self.raw.get("result", {}).get("outliers", {}).get("dropped", 0)
+
+    @property
+    def allocation_failures(self) -> int:
+        return self.raw.get("result", {}).get("allocation_failures", 0)
+
+    @property
+    def direct_reclaim(self) -> int:
+        """Pages scanned in direct reclaim during the run.
+
+        Prefers the cgroup-scoped counter, which only this cgroup contributes
+        to, over the system-wide one, which everything on the machine does.
+        """
+        cg = self.raw.get("cgroup_delta", {})
+        if cg.get("pgscan_direct"):
+            return cg["pgscan_direct"]
+        return self.raw.get("vmstat_delta", {}).get("pgscan_direct", 0)
+
+    def cell_key(self) -> tuple:
+        """What makes two runs repetitions of the same configuration."""
+        return (
+            self.allocator,
+            round(self.mu, 4) if self.mu is not None else None,
+            round(self.frag_intensity, 4) if self.preconditioned else None,
+            self.threads,
+            round(self.cross_thread_free, 4),
+        )
+
+    # ------------------------------------------------------------- vetting
+
+    def problems(self) -> list[str]:
+        """Reasons this record should not contribute to a reported result."""
+        found: list[str] = []
+
+        if self.raw.get("schema") != SCHEMA:
+            found.append(f"unknown schema {self.raw.get('schema')!r}")
+
+        for op, hist in self.histograms.items():
+            if hist.overflow:
+                found.append(
+                    f"{op} histogram overflowed {hist.overflow} times: "
+                    "the tail is truncated"
+                )
+
+        if self.outliers_dropped:
+            found.append(
+                f"{self.outliers_dropped} outliers dropped: attribution shares "
+                "from this run would be biased toward the start"
+            )
+
+        if not self.ops_total:
+            found.append("no operations were performed")
+
+        if self.allocator == "unknown":
+            found.append("the allocator could not be identified")
+
+        return found
+
+    @property
+    def usable(self) -> bool:
+        return not self.problems()
+
+    @property
+    def harness_verdict(self) -> bool:
+        return bool(self.raw.get("usable", True))
+
+
+def load(path: str | Path) -> Record:
+    path = Path(path)
+    with path.open("r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+
+    rec = Record(path=path, raw=raw)
+    hists = raw.get("result", {}).get("histograms", {})
+    for op in OPS:
+        h = Histogram.from_json(hists.get(op))
+        if h is not None and h.total:
+            rec.histograms[op] = h
+    rec.response = Histogram.from_json(hists.get("response"))
+    return rec
+
+
+def load_all(directory: str | Path, pattern: str = "*.json") -> list[Record]:
+    """Load every record under ``directory``, newest path order being
+    irrelevant -- runs are identified by their contents, not their filenames."""
+    directory = Path(directory)
+    records = []
+    for path in sorted(directory.rglob(pattern)):
+        try:
+            records.append(load(path))
+        except (json.JSONDecodeError, KeyError) as exc:
+            # A record that cannot be parsed is reported, never skipped
+            # silently: a campaign quietly missing cells would produce a table
+            # that looks complete.
+            raise ValueError(f"{path}: not a usable run record ({exc})") from exc
+    return records

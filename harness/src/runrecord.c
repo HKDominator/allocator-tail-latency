@@ -179,8 +179,8 @@ static void write_hist(atl_json *j, const char *key, const atl_hist *h, FILE *ou
 
 static void write_percentiles(atl_json *j, const atl_hist *h)
 {
-    static const double qs[] = {0.0, 0.5, 0.9, 0.99, 0.999, 0.9999, 1.0};
-    static const char *names[] = {"min", "p50", "p90", "p99", "p999", "p9999", "max"};
+    static const double qs[] = {0.5, 0.9, 0.99, 0.999, 0.9999};
+    static const char *names[] = {"p50", "p90", "p99", "p999", "p9999"};
 
     atl_json_object_begin(j);
     if (h && atl_hist_count(h) > 0) {
@@ -188,6 +188,18 @@ static void write_percentiles(atl_json *j, const atl_hist *h)
         atl_json_kv_double(j, "mean", atl_hist_mean(h));
         for (size_t i = 0; i < sizeof(qs) / sizeof(qs[0]); i++)
             atl_json_kv_u64(j, names[i], atl_hist_value_at_quantile(h, qs[i]));
+
+        /* The extremes come from the exactly tracked values, not from the
+         * bucket arithmetic.
+         *
+         * Asking the histogram for the value at quantile 1.0 returns the top
+         * of the bucket the maximum fell into, which overstates it by up to
+         * one bucket width -- for a 546 us sample that is a few hundred
+         * nanoseconds of pure rounding. Since the true minimum and maximum are
+         * tracked exactly anyway, reporting them is both more accurate and
+         * less confusing than reporting a rounded figure under the same name. */
+        atl_json_kv_u64(j, "min", atl_hist_min(h));
+        atl_json_kv_u64(j, "max", atl_hist_max(h));
     } else {
         atl_json_kv_u64(j, "count", 0);
     }

@@ -1,0 +1,209 @@
+"""Command line for the orchestrator.
+
+    python3 -m atl check                 what this machine can actually measure
+    python3 -m atl run CONFIG            execute a campaign
+    python3 -m atl analyse DIR           turn run records into tables
+
+``check`` exists because the most expensive failure mode in this project is a
+campaign that runs to completion having measured something other than what it
+claims: no memory limit in force, or an allocator that silently fell back to
+glibc. It is cheaper to find that out in two seconds than in an hour.
+"""
+
+from __future__ import annotations
+
+import argparse
+import statistics
+import sys
+from pathlib import Path
+
+from . import analyze, campaign as campaign_mod, record as record_mod, runner
+
+
+def cmd_check(args) -> int:
+    print("Allocators")
+    found = runner.available_allocators()
+    for name in ("glibc", "jemalloc", "tcmalloc", "mimalloc"):
+        path = found.get(name, "missing")
+        if name == "glibc":
+            print(f"  {name:10s} built in")
+        elif name in found:
+            print(f"  {name:10s} {path}")
+        else:
+            print(f"  {name:10s} NOT INSTALLED")
+
+    print("\nMemory limit")
+    supported, why = runner.memory_limit_supported()
+    print(f"  {'available' if supported else 'UNAVAILABLE'}: {why}")
+
+    print("\nHarness")
+    harness = Path(args.harness)
+    print(f"  {harness} {'found' if harness.exists() else 'NOT FOUND'}")
+    interposer = Path(args.interposer) if args.interposer else None
+    if interposer:
+        print(f"  {interposer} {'found' if interposer.exists() else 'NOT FOUND'}")
+
+    missing = [n for n in ("jemalloc", "tcmalloc", "mimalloc") if n not in found]
+    if missing or not supported:
+        print("\nThis machine cannot run the full campaign yet.")
+        if missing:
+            print(f"  missing allocators: {', '.join(missing)}")
+        if not supported:
+            print("  no enforceable memory limit")
+        return 1
+
+    print("\nReady.")
+    return 0
+
+
+def cmd_run(args) -> int:
+    camp = campaign_mod.Campaign.from_file(args.config, args.output)
+
+    supported, why = runner.memory_limit_supported()
+    needs_limit = any(c.mu is not None for c in camp.cells())
+    if needs_limit and not supported and not args.dry_run:
+        # Refusing is the whole point. A campaign that ran every pressure cell
+        # unlimited would produce a complete-looking table describing nothing,
+        # and nothing downstream would notice.
+        print(f"error: this campaign needs a memory limit but {why}", file=sys.stderr)
+        print("       re-run with --allow-unlimited to measure anyway, "
+              "knowing the pressure axis will be absent", file=sys.stderr)
+        if not args.allow_unlimited:
+            return 2
+
+    print(f"campaign {camp.name}: {len(camp.cells())} cells "
+          f"x {camp.repetitions} repetitions = {len(camp.specs())} runs")
+    print(f"output   {camp.output_dir / camp.name}")
+    print(f"limits   {why}\n")
+
+    result = campaign_mod.execute(
+        camp,
+        harness=args.harness,
+        interposer=args.interposer,
+        use_systemd=supported,
+        resume=not args.no_resume,
+        dry_run=args.dry_run,
+        timeout=args.timeout,
+        on_event=lambda m: print(m, flush=True),
+    )
+
+    print(f"\ncompleted {len(result.completed)}, failed {len(result.failed)}, "
+          f"skipped {len(result.skipped)} in {result.elapsed_s / 60:.1f} min")
+    return 1 if result.failed else 0
+
+
+def cmd_analyse(args) -> int:
+    records = record_mod.load_all(args.directory)
+    if not records:
+        print(f"no run records under {args.directory}", file=sys.stderr)
+        return 1
+
+    unusable = [(r, r.problems()) for r in records if not r.usable]
+    usable = [r for r in records if r.usable]
+
+    print(f"{len(records)} records, {len(usable)} usable\n")
+    if unusable:
+        print("Excluded:")
+        for rec, problems in unusable:
+            print(f"  {rec.run_id}: {'; '.join(problems)}")
+        print()
+
+    if not usable:
+        return 1
+
+    cells = analyze.group_cells(usable)
+    rows = analyze.percentile_table(list(cells.values()), op=args.op)
+
+    columns = [
+        ("allocator", "allocator"),
+        ("mu", "mu"),
+        ("frag_intensity", "frag"),
+        ("threads", "thr"),
+        ("reps", "n"),
+        ("samples", "samples"),
+        ("mean_ns", "mean"),
+        ("p50", "p50"),
+        ("p99", "p99"),
+        ("p999", "p99.9"),
+        ("p9999", "p99.99"),
+        ("max_ns", "max"),
+        ("throughput", "ops/s"),
+        ("peak_rss_kb", "rss kB"),
+    ]
+    print(f"Latency of {args.op}, nanoseconds, pooled over repetitions")
+    print(analyze.format_table(rows, columns))
+
+    # Run-to-run variability, which bounds what any difference between cells
+    # can be claimed to mean.
+    ranges = [r.get("p999_rel_range", 0.0) for r in rows if "p999_rel_range" in r]
+    if ranges:
+        print(f"\np99.9 run-to-run range: median {statistics.median(ranges) * 100:.1f}%, "
+              f"worst {max(ranges) * 100:.1f}% of the median")
+
+    # Divergence, per point on the pressure axis.
+    by_mu: dict[float | None, list[analyze.Cell]] = {}
+    for cell in cells.values():
+        by_mu.setdefault(cell.mu, []).append(cell)
+
+    if len(by_mu) > 0:
+        print("\nTail versus mean separation between allocators")
+        print(f"{'mu':>8}  {'tail x':>8}  {'mean x':>8}  {'ratio':>8}  best / worst")
+        for mu in sorted(by_mu, key=lambda m: float("inf") if m is None else m,
+                         reverse=True):
+            d = analyze.divergence_at(by_mu[mu])
+            if d is None:
+                continue
+            label = "inf" if mu is None else f"{mu:.2f}"
+            print(f"{label:>8}  {d.tail_spread:8.2f}  {d.mean_spread:8.2f}  "
+                  f"{d.ratio:8.2f}  {d.best_allocator} / {d.worst_allocator}")
+
+    # Attribution.
+    att = analyze.attribute(usable)
+    print(f"\nTail attribution over {att.total_events} captured events")
+    if att.total_events:
+        for mechanism, share in att.shares().items():
+            print(f"  {mechanism:14s} {share * 100:5.1f}%")
+        print(f"  {'ambiguous':14s} {att.ambiguous_share * 100:5.1f}%")
+        print(f"  {'unexplained':14s} {att.unexplained_share * 100:5.1f}%")
+    if att.note:
+        print(f"  note: {att.note}")
+
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="atl", description=__doc__)
+    parser.add_argument("--harness", default="atl-harness",
+                        help="path to the harness binary")
+    parser.add_argument("--interposer", default=None,
+                        help="path to libatl_preload.so")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("check", help="report what this machine can measure")
+    p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser("run", help="execute a campaign")
+    p.add_argument("config")
+    p.add_argument("--output", default="results")
+    p.add_argument("--no-resume", action="store_true",
+                   help="re-run cells whose records already exist")
+    p.add_argument("--dry-run", action="store_true",
+                   help="print the commands without running them")
+    p.add_argument("--allow-unlimited", action="store_true",
+                   help="proceed even though no memory limit can be enforced")
+    p.add_argument("--timeout", type=float, default=900.0)
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("analyse", help="summarise run records")
+    p.add_argument("directory")
+    p.add_argument("--op", default="malloc",
+                   choices=["malloc", "calloc", "realloc", "free", "touch"])
+    p.set_defaults(func=cmd_analyse)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
