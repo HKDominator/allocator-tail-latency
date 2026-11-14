@@ -229,7 +229,7 @@ def execute(
     campaign: Campaign,
     harness: str | Path,
     interposer: str | Path | None,
-    use_systemd: bool,
+    strategy: str | None,
     resume: bool = True,
     dry_run: bool = False,
     timeout: float = 900.0,
@@ -254,13 +254,13 @@ def execute(
             continue
 
         if dry_run:
-            cmd = runner.build_command(harness, spec, use_systemd)
+            cmd = runner.build_command(harness, spec, strategy)
             result.skipped.append(spec)
             emit(f"{prefix} would run {spec.describe()}\n          {' '.join(cmd)}")
             continue
 
         emit(f"{prefix} run    {spec.describe()}")
-        outcome = runner.run_one(harness, spec, interposer, use_systemd, timeout)
+        outcome = runner.run_one(harness, spec, interposer, strategy, timeout)
 
         if outcome.ok:
             result.completed.append(outcome)

@@ -59,7 +59,8 @@ def cmd_check(args) -> int:
 def cmd_run(args) -> int:
     camp = campaign_mod.Campaign.from_file(args.config, args.output)
 
-    supported, why = runner.memory_limit_supported()
+    strategy, why = runner.memory_limit_strategy()
+    supported = strategy is not None
     needs_limit = any(c.mu is not None for c in camp.cells())
     if needs_limit and not supported and not args.dry_run:
         # Refusing is the whole point. A campaign that ran every pressure cell
@@ -80,7 +81,7 @@ def cmd_run(args) -> int:
         camp,
         harness=args.harness,
         interposer=args.interposer,
-        use_systemd=supported,
+        strategy=strategy,
         resume=not args.no_resume,
         dry_run=args.dry_run,
         timeout=args.timeout,

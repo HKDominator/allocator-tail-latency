@@ -123,11 +123,14 @@ class TestLimits(unittest.TestCase):
         """A preload that silently failed must not produce a recorded run."""
         camp = make_campaign()
         for spec in camp.specs():
-            cmd = runner.build_command("atl-harness", spec, use_systemd=True)
-            self.assertIn("--expect-allocator", cmd)
-            self.assertEqual(cmd[cmd.index("--expect-allocator") + 1], spec.allocator)
+            argv = runner.harness_argv("atl-harness", spec)
+            self.assertIn("--expect-allocator", argv)
+            self.assertEqual(argv[argv.index("--expect-allocator") + 1], spec.allocator)
             if spec.limit_bytes is not None:
-                self.assertIn("--expect-limit", cmd)
+                self.assertIn("--expect-limit", argv)
+                self.assertEqual(
+                    argv[argv.index("--expect-limit") + 1], str(spec.limit_bytes)
+                )
 
 
 class TestOrdering(unittest.TestCase):
@@ -218,22 +221,52 @@ class TestCommandConstruction(unittest.TestCase):
         camp = make_campaign()
         limited = next(s for s in camp.specs() if s.limit_bytes is not None)
         with self.assertRaises(runner.RunnerError):
-            runner.build_command("atl-harness", limited, use_systemd=False)
+            runner.build_command("atl-harness", limited, None)
 
-    def test_systemd_scope_pins_swap_to_zero(self):
-        """With swap available, 'the limit was reached' becomes 'pages went to
-        disk', which is a different experiment with a far longer tail."""
+    def test_limited_runs_join_the_cgroup_before_exec(self):
+        """The harness must be inside the cgroup from its first instruction.
+
+        Joining after start-up would charge the harness's own initial
+        allocations to the parent, so the limit would be constraining a
+        slightly different process than the one the record describes. `exec`
+        matters too: without it the shell stays resident in the cgroup and its
+        memory counts against the limit.
+        """
         camp = make_campaign()
         limited = next(s for s in camp.specs() if s.limit_bytes is not None)
-        cmd = runner.build_command("atl-harness", limited, use_systemd=True)
-        self.assertIn("MemorySwapMax=0", cmd)
-        self.assertIn(f"MemoryMax={limited.limit_bytes}", cmd)
+        cmd = runner.build_command(
+            "atl-harness", limited, runner.DIRECT, cgroup_path=Path("/cg/atl-x")
+        )
+        self.assertEqual(cmd[:2], ["sh", "-c"])
+        script = cmd[2]
+        self.assertIn("/cg/atl-x/cgroup.procs", script)
+        self.assertIn("exec atl-harness", script)
+        # The pid is written before the harness starts, not after.
+        self.assertLess(script.index("cgroup.procs"), script.index("exec"))
 
-    def test_unlimited_runs_need_no_scope(self):
+    def test_unlimited_runs_execute_the_harness_directly(self):
         camp = make_campaign()
         free = next(s for s in camp.specs() if s.limit_bytes is None)
-        cmd = runner.build_command("atl-harness", free, use_systemd=True)
-        self.assertNotIn("systemd-run", cmd)
+        cmd = runner.build_command("atl-harness", free, runner.DIRECT)
+        self.assertEqual(cmd[0], "atl-harness")
+        self.assertNotIn("sh", cmd)
+
+    def test_arguments_are_quoted_for_the_shell(self):
+        """Labels contain spaces and '=', and must survive the shell wrapper."""
+        spec = runner.RunSpec(
+            run_id="x",
+            allocator="glibc",
+            out_path=Path("/tmp/x.json"),
+            limit_bytes=1024,
+            label="E2 glibc mu=1.1 frag=0; rm -rf /",
+        )
+        cmd = runner.build_command(
+            "atl-harness", spec, runner.DIRECT, cgroup_path=Path("/cg/atl-x")
+        )
+        script = cmd[2]
+        # The label is a single quoted argument, not several words and not a
+        # second command.
+        self.assertIn("'E2 glibc mu=1.1 frag=0; rm -rf /'", script)
 
 
 if __name__ == "__main__":
