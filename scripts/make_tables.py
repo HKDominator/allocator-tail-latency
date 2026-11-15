@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import statistics
 import sys
 from pathlib import Path
@@ -368,6 +369,55 @@ def section_attribution(records) -> str:
             "release unless asked."])
 
 
+def section_survival(results_dir: Path) -> str:
+    """Cells that could not survive their memory limit.
+
+    A run killed by the kernel writes no record, so without reading the
+    campaign's failure log the analysis cannot distinguish "never run" from
+    "could not run". For a study whose independent variable is a memory limit,
+    the point at which an allocator stops being able to do the job is the most
+    consequential result there is, and it would otherwise appear as a blank in
+    the tables.
+    """
+    path = results_dir / "failures.json"
+    if not path.exists():
+        return ""
+    try:
+        with path.open(encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return ""
+
+    killed = [r for r in payload.get("runs", []) if r.get("killed_by_oom")]
+    other = [r for r in payload.get("runs", []) if not r.get("killed_by_oom")]
+    if not killed and not other:
+        return ""
+
+    lines = ["## Cells that did not survive their limit", ""]
+    if killed:
+        groups: dict[str, list] = {}
+        for run in killed:
+            groups.setdefault(run["label"], []).append(run)
+        rows = [[label,
+                 runs[0]["allocator"],
+                 f"{runs[0]['limit_bytes'] / (1 << 20):.0f} MB",
+                 f"{len(runs)} of 3",
+                 "OOM-killed"]
+                for label, runs in sorted(groups.items())]
+        lines += [
+            "These runs were killed by the kernel: reclaim could not free "
+            "enough for the allocation to proceed. This is a measurement, not "
+            "a failure of the campaign -- it locates the limit below which an "
+            "allocator cannot run this workload at all, and it is why these "
+            "cells are absent from the latency tables above.", "",
+            table(["Cell", "Allocator", "Limit", "Repetitions killed",
+                   "Outcome"], rows)]
+    if other:
+        lines += ["", f"{len(other)} further run(s) failed for other reasons; "
+                      "see failures.json."]
+    return "\n".join(lines)
+
+
 def section_instrument(records) -> str:
     costs = [r.raw.get("result", {}).get("instrumentation_bytes", 0)
              for r in records]
@@ -420,6 +470,7 @@ def main() -> int:
         section_threads(cells),
         section_configuration(records, cells),
         section_attribution(records),
+        section_survival(Path(args.results)),
         section_instrument(records),
     ]
     print("\n\n".join(s for s in sections if s))

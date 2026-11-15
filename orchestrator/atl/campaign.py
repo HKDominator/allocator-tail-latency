@@ -309,4 +309,45 @@ def execute(
                 emit(f"          {line}")
 
     result.elapsed_s = time.monotonic() - started
+
+    # A run that died leaves no record, so without this the analysis cannot
+    # tell "this cell was never run" from "this cell could not survive its
+    # memory limit". In a study about memory limits the second is a result,
+    # and the most interesting kind: it is the point at which an allocator
+    # stops being able to do the job at all.
+    _write_failures(campaign, result)
     return result
+
+
+def _write_failures(campaign: Campaign, result: CampaignResult) -> None:
+    path = campaign.output_dir / campaign.name / "failures.json"
+    entries = []
+    for outcome in result.failed:
+        spec = outcome.spec
+        entries.append({
+            "run_id": spec.run_id,
+            "allocator": spec.allocator,
+            "label": spec.label,
+            "limit_bytes": spec.limit_bytes,
+            "limit_mode": spec.limit_mode,
+            "returncode": outcome.returncode,
+            "killed_by_oom": outcome.killed_by_oom,
+            "reason": ("the kernel could not fit this workload in this limit"
+                       if outcome.killed_by_oom
+                       else outcome.stderr.strip().splitlines()[-1:] or ["unknown"]),
+        })
+
+    payload = {
+        "schema": "atl-failures-1",
+        "campaign": campaign.name,
+        "attempted": result.total,
+        "failed": len(entries),
+        "runs": entries,
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+            fh.write("\n")
+    except OSError:
+        pass

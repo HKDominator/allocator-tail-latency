@@ -1,0 +1,38 @@
+{
+  "schema": "atl-failures-1",
+  "campaign": "pilot",
+  "attempted": 168,
+  "failed": 3,
+  "runs": [
+    {
+      "run_id": "P2-mimalloc-mu0_9-frag1-t4-x0-random-r0",
+      "allocator": "mimalloc",
+      "label": "P2 mimalloc mu=0.9 frag=1 threads=4 xfree=0",
+      "limit_bytes": 328498790,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P2-mimalloc-mu0_9-frag1-t4-x0-random-r2",
+      "allocator": "mimalloc",
+      "label": "P2 mimalloc mu=0.9 frag=1 threads=4 xfree=0",
+      "limit_bytes": 328498790,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P2-mimalloc-mu0_9-frag1-t4-x0-random-r1",
+      "allocator": "mimalloc",
+      "label": "P2 mimalloc mu=0.9 frag=1 threads=4 xfree=0",
+      "limit_bytes": 328498790,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    }
+  ]
+}
