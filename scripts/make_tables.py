@@ -281,15 +281,15 @@ def section_threads(cells) -> str:
 
 def section_configuration(records, cells) -> str:
     """P4: design against configuration (H4)."""
-    tuned = [r for r in records if "nomuzzy" in r.run_id or "eager" in r.run_id
-             or "lazy" in r.run_id or "default" in r.run_id]
+    tuned = [r for r in records if r.run_id.startswith("P4")]
     if not tuned:
         return ""
 
+    # Grouped by the tuning the record itself carries, not by parsing the run
+    # id: the record is the authority on what was in force.
     groups: dict[str, list] = {}
     for rec in tuned:
-        name = rec.run_id.split("-")[-2] if "-r" in rec.run_id else "default"
-        groups.setdefault(name, []).append(rec)
+        groups.setdefault(rec.tuning or "default", []).append(rec)
 
     rows = []
     values = []
@@ -299,9 +299,11 @@ def section_configuration(records, cells) -> str:
             continue
         q = pooled.quantile(0.999)
         values.append(q)
-        rows.append([name, len(recs), ns(pooled.quantile(0.5)), ns(q),
+        label = name.replace("MALLOC_CONF=", "") if name != "default" else "default (shipped)"
+        rows.append([label, len(recs), ns(pooled.quantile(0.5)), ns(q),
                      ns(pooled.quantile(0.9999)),
-                     f"{statistics.median([r.peak_rss_kb() / 1024 for r in recs]):.0f} MB"])
+                     f"{statistics.median([r.peak_rss_kb / 1024 for r in recs]):.0f} MB",
+                     f"{sum(r.outliers_dropped for r in recs):,}"])
     if len(rows) < 2:
         return ""
 
@@ -312,8 +314,8 @@ def section_configuration(records, cells) -> str:
         "page-return policy swept through MALLOC_CONF. **H4 fails if this "
         "within-allocator spread is smaller than the between-allocator spread "
         "at defaults.**", "",
-        table(["Decay setting", "runs", "p50", "p99.9", "p99.99", "peak RSS"],
-              rows),
+        table(["Decay setting", "runs", "p50", "p99.9", "p99.99", "peak RSS",
+               "outliers dropped"], rows),
         "", f"Spread within jemalloc across its own settings: "
             f"**{within:.2f}x** at p99.9."])
 
