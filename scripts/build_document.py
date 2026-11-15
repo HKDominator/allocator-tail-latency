@@ -27,7 +27,7 @@ from pathlib import Path
 try:
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Pt, RGBColor
+    from docx.shared import Inches, Pt, RGBColor
 except ImportError:
     sys.exit("python-docx is required: python -m pip install python-docx")
 
@@ -115,6 +115,27 @@ class Builder:
         run.font.size = Pt(9)
         run.font.color.rgb = RGBColor(0x30, 0x30, 0x30)
 
+    def figure(self, caption: str, path) -> None:
+        """Place a figure, with its caption beneath it.
+
+        A missing image is a hard error rather than a silent omission: a
+        figure referenced in the prose and absent from the document is the
+        kind of defect nobody notices until after it is marked.
+        """
+        if not path.exists():
+            sys.exit(f"missing figure: {path}")
+
+        para = self.doc.add_paragraph()
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        para.add_run().add_picture(str(path), width=Inches(6.0))
+
+        if caption:
+            cap = self.doc.add_paragraph()
+            cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = cap.add_run(caption)
+            run.italic = True
+            run.font.size = Pt(9.5)
+
     def table(self, rows: list[list[str]]) -> None:
         if not rows:
             return
@@ -162,6 +183,13 @@ def render(markdown: str, builder: Builder, source: Path) -> None:
         match = re.match(r"^(#{1,6})\s+(.*)$", stripped)
         if match:
             builder.heading(len(match.group(1)), match.group(2))
+            i += 1
+            continue
+
+        # figure: ![caption](path)
+        match = re.match(r"^!\[(.*?)\]\((.+?)\)\s*$", stripped)
+        if match:
+            builder.figure(match.group(1), source.parent / match.group(2))
             i += 1
             continue
 

@@ -125,6 +125,8 @@ at the mean. An operator comparing these four allocators on mean allocation cost
 at µ = 0.90 would see a factor of five between best and worst; the slowest one in
 one allocation in a thousand is sixty-three times worse than the best.
 
+![Figure 1. p99.9 allocation latency against the memory limit. mimalloc is the best allocator at every limit it can comfortably meet, and the worst by two orders of magnitude at the one it cannot. The shaded band is what an idle process produces at the same percentile.](figures/fig1-pressure-p999.png)
+
 The mechanism is specific, and it is mimalloc. It has the best p99.9 of all four
 at µ ≥ 1.0 — 719 ns, more than twice as good as the next — and the worst by far
 at µ = 0.90, at 175 µs, a 199-fold increase over its own value one step earlier.
@@ -136,6 +138,8 @@ cliff.
 
 The non-monotonicity between µ = 1.20 and µ = 1.00 is within the run-to-run
 range and I do not read anything into it.
+
+![Figure 2. The same comparison expressed as spreads. The distance between the best and worst allocator grows twelvefold faster at p99.9 than at the mean once the limit falls below what the allocator wants.](figures/fig3-divergence.png)
 
 ## 5.4 Does the clean-heap ranking survive? (H2)
 
@@ -244,6 +248,8 @@ setting; it releases pages so aggressively that the capture buffer, sized for
 | jemalloc | 667,057 | 24% | 504,526 | 2% | 0% | 0% | 98% | yes |
 | tcmalloc | 478,913 | 14% | 411,014 | 1% | 0% | 3% | 96% | yes |
 | mimalloc | 506,737 | 40% | 305,755 | **17%** | 1% | 6% | 77% | yes |
+
+![Figure 3. Mechanism breakdown of above-floor outliers. The unexplained share is large and honest: fault evidence is call-scoped for only 1.4% of events, so only the exactly measurable mechanisms can attribute anything.](figures/fig4-attribution.png)
 
 **H3 is not supported at pilot scale.** Between 77% and 98% of above-floor
 events are unexplained, and the falsification criterion in section 4.8 says H3
