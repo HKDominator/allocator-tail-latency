@@ -496,9 +496,15 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
     any_attribution = False
     dropped_any = False
 
+    excluded = 0
     for rec in records:
         if rec.outliers_dropped:
+            # Excluded rather than merged in: a run that kept its early
+            # outliers and dropped its late ones would skew every share
+            # toward whatever happens at the start of a run.
             dropped_any = True
+            excluded += 1
+            continue
         if rec.attribution_available:
             any_attribution = True
 
@@ -546,8 +552,9 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
         )
     if dropped_any:
         notes.append(
-            "at least one run dropped outliers, so these shares are biased "
-            "toward the start of the run"
+            f"{excluded} run(s) overflowed their outlier buffer and are "
+            "excluded from these shares; their latency percentiles are "
+            "unaffected and still reported"
         )
     if windowed:
         notes.append(

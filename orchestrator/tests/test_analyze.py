@@ -321,9 +321,18 @@ class TestAttribution(unittest.TestCase):
         self.assertFalse(att.attribution_available)
         self.assertIn("not observable", att.note)
 
-    def test_dropped_outliers_are_flagged(self):
-        att = analyze.attribute([make_record(outliers=[], dropped=17)])
-        self.assertIn("biased", att.note)
+    def test_runs_that_dropped_outliers_are_excluded_from_shares(self):
+        good = {"minflt": 1, "madvise": 0, "munmap": 0, "mmap": 0,
+                "contended": 0, "preempted": 0, "blocked": 0, "fwin": 1,
+                "lat": 10}
+        att = analyze.attribute([
+            make_record(outliers=[good]),
+            make_record(outliers=[good] * 50, dropped=17),
+        ])
+        # Only the clean run contributes.
+        self.assertEqual(att.total_events, 1)
+        self.assertIn("excluded from these shares", att.note)
+        self.assertIn("percentiles are unaffected", att.note)
 
 
 class TestNoiseFloor(unittest.TestCase):
@@ -407,10 +416,19 @@ class TestRecordVetting(unittest.TestCase):
         rec = make_record()
         self.assertTrue(rec.usable, rec.problems())
 
-    def test_dropped_outliers_make_a_record_unusable(self):
-        rec = make_record(dropped=5)
-        self.assertFalse(rec.usable)
-        self.assertTrue(any("dropped" in p for p in rec.problems()))
+    def test_dropped_outliers_invalidate_attribution_but_not_latency(self):
+        """Two different judgements, and conflating them throws away data.
+
+        A full outlier buffer biases the mechanism shares -- it kept the early
+        events and dropped the late ones. The histograms are untouched, so the
+        percentiles stand. jemalloc with dirty_decay_ms:0 overflowed a buffer
+        sized for 20,000 with a quarter of a million events in fifteen
+        seconds; discarding those runs outright would have hidden that.
+        """
+        rec = make_record(dropped=250_000)
+        self.assertTrue(rec.usable, rec.problems())
+        self.assertFalse(rec.attribution_usable)
+        self.assertTrue(any("dropped" in p for p in rec.attribution_problems()))
 
     def test_a_suspended_run_is_rejected(self):
         """The failure mode that nearly got into the results.

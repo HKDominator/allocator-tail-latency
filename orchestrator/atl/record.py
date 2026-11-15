@@ -236,12 +236,6 @@ class Record:
                     "the tail is truncated"
                 )
 
-        if self.outliers_dropped:
-            found.append(
-                f"{self.outliers_dropped} outliers dropped: attribution shares "
-                "from this run would be biased toward the start"
-            )
-
         if not self.ops_total:
             found.append("no operations were performed")
 
@@ -273,9 +267,41 @@ class Record:
 
         return found
 
+    def attribution_problems(self) -> list[str]:
+        """Reasons this run's *mechanism shares* should not be reported.
+
+        Kept separate from problems() because the two are not the same
+        judgement and conflating them throws away good data.
+
+        A run that filled its outlier buffer has a biased attribution sample:
+        the buffer fills in time order, so it kept the early events and
+        dropped the late ones, which is backwards when pressure builds over
+        the run. But its percentiles are computed from the histograms, which
+        are complete and unaffected, so the latency results stand.
+
+        This is not a corner case. jemalloc with dirty_decay_ms:0 releases
+        pages so aggressively that it produced a quarter of a million
+        above-threshold events in fifteen seconds and overflowed a buffer
+        sized for twenty thousand. That is itself a result worth reporting,
+        and discarding the run entirely would have hidden it.
+        """
+        found: list[str] = []
+        if self.outliers_dropped:
+            found.append(
+                f"{self.outliers_dropped:,} outliers dropped: shares from this "
+                "run would be biased toward the start of it"
+            )
+        return found
+
     @property
     def usable(self) -> bool:
+        """Whether the latency distributions from this run can be reported."""
         return not self.problems()
+
+    @property
+    def attribution_usable(self) -> bool:
+        """Whether the mechanism breakdown from this run can be reported."""
+        return self.usable and not self.attribution_problems()
 
     @property
     def harness_verdict(self) -> bool:
