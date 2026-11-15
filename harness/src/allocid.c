@@ -4,6 +4,7 @@
 #include "atl/procstat.h"
 
 #include <dlfcn.h>
+#include <stdlib.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -168,14 +169,49 @@ void atl_allocid_detect(atl_allocator_id *out)
     find_library("libc.so", out->library_path, sizeof(out->library_path));
 }
 
+/* An allocator is tuned through its own environment variable, and the run
+ * record has to carry which one was in force.
+ *
+ * Without this the record cannot distinguish two runs of the same allocator
+ * under different settings, and the analysis pools them. That is exactly what
+ * happened: four jemalloc decay configurations collapsed into one cell of
+ * fifteen repetitions, averaging four different policies into a single
+ * meaningless distribution and making the design-versus-configuration
+ * question unanswerable. */
+static const char *const ATL_TUNING_VARS[] = {
+    "MALLOC_CONF",             /* jemalloc   */
+    "TCMALLOC_RELEASE_RATE",   /* gperftools */
+    "MIMALLOC_OPTIONS",        /* mimalloc   */
+    "MALLOC_ARENA_MAX",        /* glibc      */
+    "MALLOC_TRIM_THRESHOLD_",
+    "MALLOC_MMAP_THRESHOLD_",
+    NULL
+};
+
 void atl_allocid_write_json(const atl_allocator_id *id, FILE *out)
 {
     fprintf(out,
             "{\"kind\":\"%s\",\"name\":\"%s\",\"version\":\"%s\","
-            "\"version_known\":%s,\"library\":\"%s\"}",
+            "\"version_known\":%s,\"library\":\"%s\",\"tuning\":{",
             atl_allocator_kind_name(id->kind),
             id->name,
             id->version,
             id->version_known ? "true" : "false",
             id->library_path);
+
+    int first = 1;
+    for (int i = 0; ATL_TUNING_VARS[i]; i++) {
+        const char *value = getenv(ATL_TUNING_VARS[i]);
+        if (!value)
+            continue;
+        fprintf(out, "%s\"%s\":\"", first ? "" : ",", ATL_TUNING_VARS[i]);
+        for (const char *c = value; *c; c++) {
+            if (*c == '"' || *c == '\\')
+                fputc('\\', out);
+            fputc(*c, out);
+        }
+        fputc('"', out);
+        first = 0;
+    }
+    fprintf(out, "}}");
 }

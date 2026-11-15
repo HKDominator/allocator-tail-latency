@@ -210,10 +210,33 @@ class Record:
             return cg["pgscan_direct"]
         return self.raw.get("vmstat_delta", {}).get("pgscan_direct", 0)
 
+    @property
+    def tuning(self) -> str:
+        """The allocator tuning in force, as a stable string.
+
+        Part of a cell's identity. Two runs of the same allocator under
+        different settings are not repetitions of each other, and pooling them
+        averages distinct policies into one distribution -- which is precisely
+        what the design-versus-configuration question needs kept apart.
+
+        Read from the record where present. Older records predate the field,
+        so the run id is used as a fallback: the campaign encodes the tuning
+        name in it.
+        """
+        recorded = self.raw.get("allocator", {}).get("tuning")
+        if recorded:
+            return ";".join(f"{k}={v}" for k, v in sorted(recorded.items()))
+        parts = self.run_id.rsplit("-r", 1)[0].split("-")
+        for name in ("default", "eager", "lazy", "nomuzzy"):
+            if name in parts:
+                return name
+        return ""
+
     def cell_key(self) -> tuple:
         """What makes two runs repetitions of the same configuration."""
         return (
             self.allocator,
+            self.tuning,
             round(self.mu, 4) if self.mu is not None else None,
             round(self.frag_intensity, 4) if self.preconditioned else None,
             self.threads,

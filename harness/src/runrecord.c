@@ -128,12 +128,26 @@ bool atl_runrecord_assess(const atl_workload_result *result,
         if (result->latency[i] && result->latency[i]->overflow_count > 0)
             reason = "a latency histogram overflowed: the tail is truncated";
 
-    /* Dropped outliers bias the attribution sample toward the start of the
-     * run, which is backwards when pressure builds over time. The percentiles
-     * are still sound, so this marks the run unusable for attribution rather
-     * than unusable outright -- the analysis distinguishes the two. */
-    if (!reason && result->outliers.dropped > 0)
-        reason = "outlier capture overflowed: attribution shares would be biased";
+    /* Dropped outliers are deliberately NOT fatal.
+     *
+     * The comment here used to say the analysis distinguishes "unusable for
+     * attribution" from "unusable outright", while this code made no such
+     * distinction and rejected the run. That cost real data: jemalloc at
+     * dirty_decay_ms:0 releases pages so aggressively that all three of its
+     * repetitions produced a quarter of a million above-threshold events in
+     * fifteen seconds, overflowed a buffer sized for twenty thousand per
+     * thread, and were thrown away entirely -- along with their latency
+     * distributions, which were complete and unaffected.
+     *
+     * The bias is real but confined: the buffer fills in time order, so it
+     * keeps early events and drops late ones. That skews the mechanism
+     * shares and nothing else. The percentiles come from the histograms,
+     * which have no capacity limit.
+     *
+     * The overflow is reported in the record as outliers.dropped, and the
+     * analysis excludes such a run from the attribution shares while still
+     * reporting its latency. An overflow this large is itself a result about
+     * the configuration that produced it. */
 
     /* The decisive check. If a limit was intended and the cgroup does not
      * report it, the run measured something other than what the record would
