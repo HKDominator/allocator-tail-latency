@@ -36,13 +36,18 @@ def make_record(
     ops_total=1000,
     elapsed_ns=1_000_000_000,
     rss_kb=100_000,
+    wall_s=None,
 ):
     """A Record with just enough structure for the analysis to work on."""
     live_bytes = live_mb << 20
+    started = 1_700_000_000_000_000_000
+    wall_ns = int((wall_s if wall_s is not None else elapsed_ns / 1e9 + 0.5) * 1e9)
     raw = {
         "schema": "atl-runrecord-1",
         "run_id": f"{allocator}-test",
         "usable": True,
+        "started_realtime_ns": started,
+        "finished_realtime_ns": started + wall_ns,
         "allocator": {"name": allocator, "version": "1.0"},
         "interposer": {"available": True, "effective": interposer_effective},
         "cgroup": {
@@ -406,6 +411,27 @@ class TestRecordVetting(unittest.TestCase):
         rec = make_record(dropped=5)
         self.assertFalse(rec.usable)
         self.assertTrue(any("dropped" in p for p in rec.problems()))
+
+    def test_a_suspended_run_is_rejected(self):
+        """The failure mode that nearly got into the results.
+
+        CLOCK_MONOTONIC does not advance across a machine suspend, so a run
+        interrupted by one reports an ordinary measured duration and looks
+        entirely healthy. In the pilot two such runs produced a third of the
+        throughput of their own repetitions and a maximum thirty times worse,
+        and were marked usable. The wall clock is the only thing that shows it.
+        """
+        rec = make_record(elapsed_ns=18_000_000_000, wall_s=6.6 * 3600)
+        self.assertFalse(rec.usable)
+        self.assertTrue(any("unaccounted" in p for p in rec.problems()),
+                        rec.problems())
+        self.assertGreater(rec.unaccounted_s, 6 * 3600)
+
+    def test_normal_overhead_is_not_flagged(self):
+        """Setup, teardown and writing the record cost well under a second."""
+        rec = make_record(elapsed_ns=18_000_000_000, wall_s=18.6)
+        self.assertTrue(rec.usable, rec.problems())
+        self.assertLess(rec.unaccounted_s, 60)
 
     def test_no_operations_is_unusable(self):
         rec = make_record(ops_total=0)

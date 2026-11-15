@@ -147,6 +147,34 @@ class Record:
         return self.raw.get("result", {}).get("ops_total", 0)
 
     @property
+    def wall_clock_s(self) -> float:
+        """Seconds between the run starting and finishing, by the wall clock.
+
+        CLOCK_REALTIME, so unlike the monotonic elapsed time this *includes*
+        any period the machine spent suspended.
+        """
+        started = self.raw.get("started_realtime_ns", 0)
+        finished = self.raw.get("finished_realtime_ns", 0)
+        return (finished - started) / 1e9 if finished > started else 0.0
+
+    @property
+    def accounted_s(self) -> float:
+        """Seconds the run can account for: measurement plus preconditioning."""
+        result = self.raw.get("result", {}).get("elapsed_ns", 0) / 1e9
+        pre = self.raw.get("precondition", {}).get("result", {})
+        return result + pre.get("elapsed_ns", 0) / 1e9
+
+    @property
+    def unaccounted_s(self) -> float:
+        """Wall-clock time the run cannot explain.
+
+        A large value means the process was stopped: the machine suspended, or
+        it was descheduled for a very long time. Either invalidates the run.
+        """
+        gap = self.wall_clock_s - self.accounted_s
+        return gap if gap > 0 else 0.0
+
+    @property
     def elapsed_s(self) -> float:
         return self.raw.get("result", {}).get("elapsed_ns", 0) / 1e9
 
@@ -216,6 +244,29 @@ class Record:
 
         if not self.ops_total:
             found.append("no operations were performed")
+
+        # A run whose wall-clock span vastly exceeds the time it can account
+        # for was stopped part-way through: the machine suspended, or the
+        # process was descheduled for minutes.
+        #
+        # This is not hypothetical and it does not fail safely. During the
+        # pilot the laptop slept twice. CLOCK_MONOTONIC does not advance across
+        # a suspend, so the affected runs reported a perfectly ordinary 18
+        # seconds of measurement and were marked usable -- while actually
+        # producing a third of the throughput of their own repetition and a
+        # maximum thirty times worse (78 ms against 2.6 ms). Nothing else in
+        # the pipeline would have caught it; the numbers looked plausible.
+        #
+        # The threshold is deliberately loose. Normal overhead between the
+        # timestamps is setup, teardown and writing the record, which is well
+        # under a second; a minute of unexplained time means something stopped.
+        if self.unaccounted_s > 60.0:
+            found.append(
+                f"{self.unaccounted_s / 60:.0f} minutes of wall-clock time are "
+                f"unaccounted for ({self.accounted_s:.0f}s of work in "
+                f"{self.wall_clock_s / 60:.0f} minutes): the process was "
+                f"suspended or stalled during the run"
+            )
 
         if self.allocator == "unknown":
             found.append("the allocator could not be identified")
