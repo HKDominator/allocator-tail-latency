@@ -127,16 +127,24 @@ typedef struct {
     uint64_t elapsed_ns;
     uint64_t warmup_elapsed_ns;
 
-    /* What the measuring cost, in resident bytes: outlier buffers, histogram
-     * count arrays and the live-object slot tables.
+    /* What the measuring *allocated*: outlier buffers, histogram count arrays
+     * and the live-object slot tables.
      *
-     * Recorded because it is charged to the same memory limit as the heap
-     * under test. An early version sized the merged outlier buffer at capacity
-     * times thread count up front, and the two buffers together came to
-     * 158.7 MB against a 192 MB live set -- so the limit was mostly
-     * constraining the instrument rather than the heap. The report quotes this
-     * next to the footprint results rather than leaving a reader to wonder how
-     * much of the measured footprint was the measuring. */
+     * Allocated, not resident, and the distinction turned out to matter more
+     * than expected. A large calloc of a fresh mapping is lazily zeroed, so
+     * under glibc the untouched remainder of an oversized table never becomes
+     * resident at all, while an allocator that commits eagerly pays for every
+     * page of it. Measured directly: shrinking the slot table from 91.6 MB to
+     * about 6 MB left glibc's peak resident set unchanged at 307 MB but moved
+     * mimalloc from 444 MB to 348 MB and tcmalloc from 409 MB to 317 MB.
+     *
+     * So an oversized instrument does not inflate every allocator equally --
+     * it inflates exactly the ones that commit eagerly, which is a bias in
+     * favour of the lazy ones on precisely the footprint axis being compared.
+     * The number is recorded so the report can state what the instrument
+     * asked for; what it actually cost each allocator is visible only in the
+     * resident figures, and is why the slot table is now sized from the
+     * workload rather than from a ceiling. */
     uint64_t instrumentation_bytes;
 
     /* Whole-run page-return totals from the interposer, when preloaded. */

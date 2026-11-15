@@ -379,10 +379,16 @@ def section_instrument(records) -> str:
         "## What the instrument itself cost", "",
         f"Buffers, histograms and slot tables are charged to the same memory "
         f"limit as the heap under test, so their size is part of the result "
-        f"rather than an implementation detail. Median across runs: "
+        f"rather than an implementation detail. Median allocated across runs: "
         f"**{statistics.median(costs) / (1 << 20):.1f} MB**, against a live-set "
         f"target of {live / (1 << 20):.0f} MB "
-        f"({statistics.median(costs) / live * 100:.1f}%).", ""])
+        f"({statistics.median(costs) / live * 100:.1f}%).", "",
+        "Allocated, not resident. A large calloc of a fresh mapping is lazily "
+        "zeroed, so an oversized buffer never becomes resident under an "
+        "allocator that maps lazily while one that commits eagerly pays for "
+        "every page. That is a bias on the footprint axis itself, not a "
+        "uniform overhead, which is why the tables are sized from the "
+        "workload rather than from a ceiling.", ""])
 
 
 def main() -> int:
