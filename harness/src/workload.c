@@ -631,7 +631,34 @@ static bool thread_state_init(atl_thread_state *st,
 
     atl_rng_seed(&st->rng, cfg->seed, index);
 
-    st->nslots = cfg->max_live_objects;
+    /* Size the slot table from what the workload will actually hold, not from
+     * the configured ceiling.
+     *
+     * The table is resident memory charged against the same limit as the heap
+     * under test. Sized at the ceiling it dominated everything else the
+     * instrument used: 1,500,000 slots per thread over four threads is 91.6 MB
+     * against a 192 MB live-set target, while the workload's mean object size
+     * meant only about 38,000 objects were ever live across all threads -- the
+     * table was 150 times larger than it needed to be, and the memory limit
+     * was mostly constraining it.
+     *
+     * The expected object count is the thread's share of the live-set target
+     * divided by the mean draw from the size distribution. Four times that
+     * leaves generous headroom for the distribution's upper tail, and the
+     * configured ceiling still applies as an upper bound. */
+    uint32_t needed = cfg->max_live_objects;
+    double mean_size = atl_sizedist_expected_size(dist);
+    if (mean_size >= 1.0) {
+        double per_thread = (double)cfg->live_target_bytes / (double)cfg->threads;
+        double expected = per_thread / mean_size;
+        double with_headroom = expected * 4.0;
+        if (with_headroom < 1024.0)
+            with_headroom = 1024.0;
+        if (with_headroom < (double)needed)
+            needed = (uint32_t)with_headroom;
+    }
+
+    st->nslots = needed;
     st->slots = calloc(st->nslots, sizeof(atl_slot));
     if (!st->slots)
         return false;

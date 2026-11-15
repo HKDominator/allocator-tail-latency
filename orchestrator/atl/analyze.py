@@ -463,20 +463,50 @@ class Attribution:
 
 
 def classify_event(event: dict) -> list[str]:
-    """Which mechanisms were active during one captured outlier."""
+    """Which mechanisms were active during one captured outlier.
+
+    Evidence is only counted where it is scoped to the call.
+
+    The syscall counters -- madvise, munmap, mmap -- are thread-local integers
+    read immediately either side of the timed call, so their deltas always
+    describe that call and nothing else. Lock contention is likewise recorded
+    per call. Those are counted unconditionally.
+
+    Fault and context-switch counters cost a syscall to read, which cannot be
+    paid per operation, so their baseline is refreshed every N operations and
+    a delta may span the whole window. Counting that as evidence about one
+    call is wrong, and measurably so: 98.6% of captured events in the pilot
+    carry a window of more than one operation, and a window of up to 256
+    operations almost always contains a context switch somewhere. Admitting
+    that evidence produced an unexplained share of exactly 0% across every
+    allocator -- not a strong result but an artefact, with the model appearing
+    to explain everything because the window guaranteed a match.
+
+    So windowed fault and switch evidence is discarded. The consequence is a
+    larger honest unexplained share drawn from the ~1.4% of events whose
+    window is a single call, rather than a complete-looking attribution built
+    on coincidence.
+    """
     active = []
-    if event.get("minflt", 0) or event.get("majflt", 0):
-        active.append("page_fault")
+    tight = event.get("fwin", 1) <= 1
+
+    # Exact for every event.
     if event.get("madvise", 0) or event.get("munmap", 0):
         active.append("page_return")
     if event.get("mmap", 0):
         active.append("new_mapping")
     if event.get("contended", 0):
         active.append("contention")
-    if event.get("preempted", 0):
-        active.append("preemption")
-    if event.get("blocked", 0):
-        active.append("blocking")
+
+    # Only when the counter window covers this call alone.
+    if tight:
+        if event.get("minflt", 0) or event.get("majflt", 0):
+            active.append("page_fault")
+        if event.get("preempted", 0):
+            active.append("preemption")
+        if event.get("blocked", 0):
+            active.append("blocking")
+
     return active
 
 
@@ -487,9 +517,17 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
     mechanism are counted as platform stalls rather than as unexplained. When
     it is not given it is derived from the records' own clock calibration.
     """
-    if floor_ns is None:
-        floor = noise_floor(records)
-        floor_ns = floor["worst_ns"] if floor.get("known") else 0
+    # Each run is judged against its OWN calibration unless a floor is forced.
+    #
+    # A single global threshold lets the noisiest run in the campaign define
+    # what counts as a platform stall everywhere. In the pilot the per-run idle
+    # maximum ranges from 491 ns to 3.44 ms, a factor of seven thousand, with a
+    # median of 73 microseconds -- so taking the maximum across runs absorbed
+    # almost every captured event into "platform" on the strength of one bad
+    # run. A run that saw a 3.44 ms idle stall really was in a noisy
+    # environment; a run that saw 491 ns was not, and its events should not
+    # inherit the other's excuse.
+    global_floor = floor_ns
 
     counts: dict[str, int] = defaultdict(int)
     total = ambiguous = unexplained = windowed = platform = 0
@@ -498,6 +536,12 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
 
     excluded = 0
     for rec in records:
+        if global_floor is None:
+            clock = rec.raw.get("clock") or {}
+            run_floor = clock.get("overhead_max_ns", 0)
+        else:
+            run_floor = global_floor
+
         if rec.outliers_dropped:
             # Excluded rather than merged in: a run that kept its early
             # outliers and dropped its late ones would skew every share
@@ -510,13 +554,11 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
 
         for event in rec.outliers:
             total += 1
-            # A fault delta spread over many operations is evidence about a
-            # window, not about this call. It still counts, but the share of
-            # such events is reported so the strength of the evidence is
-            # visible rather than implied.
-            if event.get("fwin", 1) > 1 and (
-                event.get("minflt", 0) or event.get("majflt", 0)
-            ):
+            # A fault or switch delta spread over many operations is
+            # evidence about a window, not about this call, and is discarded
+            # by classify_event. The count is reported so the reader can see
+            # how much of the capture carried only windowed evidence.
+            if event.get("fwin", 1) > 1:
                 windowed += 1
 
             active = classify_event(event)
@@ -524,7 +566,7 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
                 # A sample that matches no mechanism and is no larger than
                 # what an idle process sees is explained by the platform, not
                 # missing from the model.
-                if floor_ns and event.get("lat", 0) <= floor_ns:
+                if run_floor and event.get("lat", 0) <= run_floor:
                     platform += 1
                 else:
                     unexplained += 1
@@ -535,12 +577,18 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
                 for mechanism in active:
                     counts[mechanism] += 0  # keep the key present
 
+    floors = [ (r.raw.get("clock") or {}).get("overhead_max_ns", 0)
+               for r in records ]
+    floors = [f for f in floors if f]
+    floor_ns = (global_floor if global_floor is not None
+                else (statistics.median(floors) if floors else 0))
+
     notes = []
     if floor_ns and platform:
         notes.append(
-            f"{platform} of {total} events are at or below the {floor_ns} ns "
-            "idle noise floor measured by this run's own clock calibration, "
-            "so they are host-level stalls rather than allocator behaviour"
+            f"{platform:,} of {total:,} events are at or below the idle floor "
+            f"each run measured for itself (median {floor_ns:,.0f} ns), so "
+            "they are host-level stalls rather than allocator behaviour"
         )
     if not any_attribution:
         notes.append(
@@ -558,8 +606,10 @@ def attribute(records, floor_ns: int | None = None) -> Attribution:
         )
     if windowed:
         notes.append(
-            f"{windowed} of {total} events carry a fault delta measured over a "
-            "window rather than a single call"
+            f"{windowed:,} of {total:,} events ({windowed / max(total, 1) * 100:.0f}%) "
+            "carry fault and context-switch evidence measured over a window "
+            "rather than a single call; that evidence is discarded, so those "
+            "events are attributed only by their exact syscall counters"
         )
 
     return Attribution(

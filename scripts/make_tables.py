@@ -322,9 +322,9 @@ def section_configuration(records, cells) -> str:
 
 def section_attribution(records) -> str:
     """H3: what the slow allocations were doing."""
-    floor = analyze.noise_floor(records)
-    floor_ns = floor["worst_ns"] if floor.get("known") else 0
-
+    # floor_ns is left unset so each run is judged against its own clock
+    # calibration: the per-run idle maximum spans 491 ns to 3.44 ms across the
+    # campaign, and one noisy run must not set the threshold for all of them.
     by_alloc: dict[str, list] = {}
     for rec in records:
         by_alloc.setdefault(rec.allocator, []).append(rec)
@@ -333,7 +333,7 @@ def section_attribution(records) -> str:
     for name in ORDER:
         if name not in by_alloc:
             continue
-        att = analyze.attribute(by_alloc[name], floor_ns=floor_ns)
+        att = analyze.attribute(by_alloc[name])
         if not att.total_events:
             continue
         shares = att.shares()

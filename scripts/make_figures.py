@@ -239,9 +239,6 @@ def figure_divergence(cells, out: Path) -> bool:
 
 def figure_attribution(records, out: Path) -> bool:
     """What the above-floor outliers were doing, per allocator."""
-    floor = analyze.noise_floor(records)
-    floor_ns = floor["worst_ns"] if floor.get("known") else 0
-
     by_alloc: dict[str, list] = {}
     for rec in records:
         by_alloc.setdefault(rec.allocator, []).append(rec)
@@ -259,7 +256,7 @@ def figure_attribution(records, out: Path) -> bool:
     shares: dict[str, list[float]] = {m: [] for m in mechanisms}
     totals = []
     for name in names:
-        att = analyze.attribute(by_alloc[name], floor_ns=floor_ns)
+        att = analyze.attribute(by_alloc[name])
         attributable = max(att.attributable_events, 1)
         for m in analyze.MECHANISMS:
             shares[m].append(att.counts.get(m, 0) / attributable * 100)
