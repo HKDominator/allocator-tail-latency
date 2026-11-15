@@ -36,6 +36,7 @@ maximum is drawn as a bound and labelled as one.
 from __future__ import annotations
 
 import argparse
+import math
 import statistics
 import sys
 from pathlib import Path
@@ -111,6 +112,59 @@ def draw_noise_floor(ax, floor_ns: float, label: str) -> None:
             ha="left", fontsize=8, color=INK_MUTED)
 
 
+def label_minor_decades(ax) -> None:
+    """Label intermediate log ticks only when there is room for them.
+
+    A log axis writes its intermediate ticks as bare exponents, so they get a
+    unit formatter. But across four decades there are thirty-odd of them and
+    the labels collide into an unreadable stripe. Over a narrow range they are
+    genuinely useful, so they are enabled by span rather than always or never.
+    """
+    lo, hi = ax.get_ylim()
+    if lo <= 0:
+        return
+    decades = math.log10(hi / lo)
+    if decades <= 2.2:
+        ax.yaxis.set_minor_formatter(FuncFormatter(ns_formatter))
+        ax.tick_params(axis="y", which="minor", labelsize=7.5)
+    else:
+        ax.yaxis.set_minor_formatter(plt.NullFormatter())
+
+
+def place_labels(ax, labels) -> None:
+    """Direct-label each series, pushed apart where lines converge.
+
+    Lines that end close together produce labels that overlap, and an
+    unreadable label is worse than none: the palette's contrast warning is
+    relieved by these labels, so they have to stay legible. Positions are
+    nudged in display space, where "overlapping" is actually defined, rather
+    than in data space where a log axis makes the gap meaningless.
+    """
+    if not labels:
+        return
+
+    # Convert to display coordinates, separate, convert back.
+    placed = []
+    for y, x, name, colour in sorted(labels, key=lambda item: item[0]):
+        _, py = ax.transData.transform((x, y))
+        placed.append([py, x, y, name, colour])
+
+    min_gap = 15.0  # points: one line of 9pt text plus breathing room
+    for i in range(1, len(placed)):
+        if placed[i][0] - placed[i - 1][0] < min_gap:
+            placed[i][0] = placed[i - 1][0] + min_gap
+
+    for py, x, y, name, colour in placed:
+        _, data_y = ax.transData.inverted().transform((0, py))
+        ax.annotate(name, (x, y), xytext=(x, data_y), textcoords="data",
+                    ha="left", va="center", fontsize=9, color=colour,
+                    fontweight="bold", zorder=4, annotation_clip=False,
+                    xycoords="data")
+        # Nudge the text clear of the final marker.
+        ax.texts[-1].set_position((x - (ax.get_xlim()[0] - ax.get_xlim()[1]) * 0.015,
+                                   data_y))
+
+
 def cells_by_allocator(cells, predicate):
     out: dict[str, list] = {}
     for cell in cells:
@@ -132,6 +186,7 @@ def figure_pressure(cells, floor: dict, out: Path, quantile=0.999,
 
     fig, ax = plt.subplots(figsize=(7.0, 4.2), dpi=200)
     fig.patch.set_facecolor(SURFACE)
+    labels: list[tuple] = []
 
     for name in ORDER:
         group = groups.get(name)
@@ -150,20 +205,10 @@ def figure_pressure(cells, floor: dict, out: Path, quantile=0.999,
         ax.plot(xs, ys, color=colour, marker=marker, markersize=6,
                 linewidth=2.0, markeredgecolor=SURFACE, markeredgewidth=1.2,
                 label=name, zorder=3)
-        # Direct label past the tight end, which is where the lines separate.
-        # Placed outside the data area so it cannot collide with a mark or be
-        # clipped by the top of the axes.
-        ax.annotate(name, (xs[-1], ys[-1]), textcoords="offset points",
-                    xytext=(9, 0), ha="left", va="center", fontsize=9,
-                    color=colour, fontweight="bold", zorder=4,
-                    annotation_clip=False)
+        labels.append((ys[-1], xs[-1], name, colour))
 
     ax.set_yscale("log")
-    # Both tick levels, or a log axis labels its intermediate ticks as raw
-    # exponents while only the decade ticks carry units.
     ax.yaxis.set_major_formatter(FuncFormatter(ns_formatter))
-    ax.yaxis.set_minor_formatter(FuncFormatter(ns_formatter))
-    ax.tick_params(axis="y", which="minor", labelsize=7.5)
     ax.invert_xaxis()  # pressure increases to the right
 
     # Room on the right for the direct labels.
@@ -178,6 +223,8 @@ def figure_pressure(cells, floor: dict, out: Path, quantile=0.999,
     )
     floor_ns, floor_label = analyze.floor_for_quantile(floor, quantile)
     draw_noise_floor(ax, floor_ns, floor_label)
+    label_minor_decades(ax)
+    place_labels(ax, labels)
     ax.legend(frameon=False, fontsize=9, labelcolor=INK_MUTED, ncol=4,
               loc="upper left", bbox_to_anchor=(0, -0.18))
     fig.tight_layout()
@@ -214,14 +261,18 @@ def figure_divergence(cells, out: Path) -> bool:
             marker="s", linewidth=2.0, markersize=6,
             markeredgecolor=SURFACE, markeredgewidth=1.2, label="at the mean")
     ax.axhline(1.0, color=INK_MUTED, linewidth=1.0, linestyle=(0, (4, 3)))
-    ax.text(xs[0], 1.0, " allocators indistinguishable", va="bottom",
-            ha="left", fontsize=8, color=INK_MUTED)
+    # Anchored to the axes, not to a data point: at the left it sat on top of
+    # the very marks it was explaining.
+    ax.annotate("1.0 = allocators indistinguishable", xy=(0.5, 1.0),
+                xycoords=("axes fraction", "data"), xytext=(0, -14),
+                textcoords="offset points", ha="center", va="top",
+                fontsize=8, color=INK_MUTED)
 
     ax.annotate("at p99.9", (xs[-1], points[-1][1].tail_spread),
                 textcoords="offset points", xytext=(-6, 9), ha="right",
                 fontsize=9, color="#2a78d6", fontweight="bold")
     ax.annotate("at the mean", (xs[-1], points[-1][1].mean_spread),
-                textcoords="offset points", xytext=(-6, -16), ha="right",
+                textcoords="offset points", xytext=(-8, 12), ha="right",
                 fontsize=9, color="#eb6834", fontweight="bold")
 
     ax.invert_xaxis()

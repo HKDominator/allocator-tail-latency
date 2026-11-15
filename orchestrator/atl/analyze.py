@@ -379,11 +379,19 @@ def noise_floor(records) -> dict:
     if not maxima:
         return {"known": False}
 
+    # Medians, not maxima, for the percentile floors.
+    #
+    # One unusually noisy run otherwise sets the floor for the whole campaign:
+    # across the pilot the per-run idle p99.9 spans a factor of several
+    # hundred. A floor drawn from the worst of 165 runs describes that run's
+    # conditions, not the campaign's. The spread is reported separately so the
+    # variation stays visible.
     return {
         "known": True,
         "median_ns": statistics.median(medians),
-        "p99_ns": max(p99s),
-        "p999_ns": max(p999s),
+        "p99_ns": statistics.median(p99s),
+        "p999_ns": statistics.median(p999s),
+        "p999_worst_ns": max(p999s),
         "worst_ns": max(maxima),
         "typical_worst_ns": statistics.median(maxima),
         "runs": len(maxima),
