@@ -185,9 +185,17 @@ difference is attributable to layout alone.
 
 **The headline result of this section is a cell with no numbers in it.** At µ =
 0.90 on a maximally interleaved heap, mimalloc was killed by the kernel: reclaim
-could not free enough for the allocation to proceed. This reproduced in 6 of 6
-attempts across two campaign passes. The other three allocators survive the same
-cell.
+could not free enough for the allocation to proceed. This reproduced in 3 of 3
+attempts. The other three allocators survive the same cell.
+
+The first campaign pass did not show it, and the reason is worth stating. That
+pass sized every limit from a peak resident set inflated by the oversized
+instrument of section 5.8, so this cell was given 419 MB rather than the 313 MB
+that 0.90 of mimalloc's true footprint comes to, and it ran without difficulty.
+The kill is therefore a finding of the corrected campaign alone, with three
+repetitions behind it rather than six. It also shows what the instrument fix was
+worth: an instrument that inflates the measured footprint loosens every limit
+derived from it, and hides exactly the cells where the limit binds.
 
 That is a sharper statement than any latency figure. It locates a limit below
 which this allocator cannot run this workload at all, and it depends on the
