@@ -107,7 +107,7 @@ the scale of every fragmentation result.
 
 ## 4.3 The pressure axis
 
-Pressure is a cgroup v2 memory limit. The axis is normalised:
+Pressure is a cgroup v2 [15] memory limit. The axis is normalised:
 
     mu = M_limit / F
 
@@ -242,7 +242,7 @@ which percentiles clear it.
 
 ### 4.5.3 Recording the distribution
 
-Latencies go into per-thread HDR histograms: power-of-two buckets subdivided
+Latencies go into per-thread HDR histograms [22]: power-of-two buckets subdivided
 linearly, giving constant-time recording, bounded relative error, and merging
 as element-wise addition. Three properties are required and each is tested.
 
@@ -363,7 +363,7 @@ memory unless asked. The run record carries "the mechanism is wired up" and
 "this allocator was seen releasing pages" as separate fields, so a zero is
 never read as "it released nothing".
 
-PSI is also unavailable: this kernel is built without `CONFIG_PSI`, confirmed
+PSI [16] is also unavailable: this kernel is built without `CONFIG_PSI`, confirmed
 in `/proc/config.gz`. Reclaim is observed instead through the cgroup's own
 `memory.stat` and `memory.events`, the latter being the authoritative statement
 that the limit bound. This kernel predates the per-cgroup direct/kswapd split
@@ -468,7 +468,7 @@ runner). Tests run under AddressSanitizer and UndefinedBehaviorSanitizer on
 every push, because a use-after-free in the harness would corrupt measurements
 long before it crashed anything.
 
-**Own HDR histogram** rather than vendoring *HdrHistogram_c*. The quantile
+**Own HDR histogram** rather than vendoring *HdrHistogram_c* [22]. The quantile
 error bound is part of the measurement model, so the bucket arithmetic is mine
 and tested against a brute-force sorted-array reference out to p99.99.
 

@@ -39,9 +39,9 @@ it, because nothing in it is measured in a way that could.
 
 ## 3.2 Fragmentation
 
-Wilson et al. [22] is the reference account of the problem and its vocabulary,
+Wilson et al. [25] is the reference account of the problem and its vocabulary,
 and I take the internal/external distinction and most of the terminology from
-it. Robson [19] gives the worst-case bounds, which are far worse than anything
+it. Robson [21] gives the worst-case bounds, which are far worse than anything
 observed in practice and are useful mainly as a reminder that good average
 behaviour is not a guarantee.
 
@@ -51,16 +51,16 @@ problem. That paper is careful and its result has held up, but its measurements
 are of programs that run to completion, and a process that terminates never
 reaches the state a server occupies after a week.
 
-Two more recent pieces of work push back in exactly that direction. Mesh [18]
+Two more recent pieces of work push back in exactly that direction. Mesh [20]
 shows that real applications do lose substantial resident memory to
 fragmentation, and introduces compaction for C/C++ to recover it. More
-directly relevant to my method, van Kempen and Berger [20] revisit the 2002
+directly relevant to my method, van Kempen and Berger [23] revisit the 2002
 custom-allocation study [3] and show that benchmarking on a fresh heap puts
 general-purpose allocators in artificially favourable conditions. They give a
 profile-then-precondition procedure for producing a realistically aged heap,
 which is the method I have adapted for my preconditioner.
 
-Where [20] stops is the metric. It evaluates throughput and memory consumption
+Where [23] stops is the metric. It evaluates throughput and memory consumption
 on the preconditioned heap. The latency distribution on a fragmented heap is
 not measured, and that gap is most of my research question.
 
@@ -84,21 +84,21 @@ mechanisms are different and much more specific.
 
 ## 3.4 Allocation under memory pressure
 
-Pi et al. [17] is the most direct precedent for my central claim. It
+Pi et al. [19] is the most direct precedent for my central claim. It
 establishes that the allocation path itself can dominate query latency under
 memory pressure, and traces this to on-demand mapping and reactive reclaim.
 That is the phenomenon I want to characterise.
 
-But the comparison in [17] exists to justify a new allocator, Hermes. It is not
+But the comparison in [19] exists to justify a new allocator, Hermes. It is not
 a systematic characterisation of the current allocator landscape: it does not
 include mimalloc, it does not treat fragmentation as a variable it controls,
 and it does not sweep the degree of memory pressure as an axis.
 
 The kernel side of the interaction is covered by work from the datacenter
-operators. TMO [21] describes memory offloading driven by pressure signals and
+operators. TMO [24] describes memory offloading driven by pressure signals and
 is where PSI as an observable comes from. Software-defined far memory [11]
 covers reclaim-driven tiering. On the allocator side, adaptive hugepage
-subrelease [15] studies exactly the page-return policy whose interaction with
+subrelease [17] studies exactly the page-return policy whose interaction with
 reclaim I think is responsible for much of the tail -- but it evaluates that
 policy for fragmentation and fleet efficiency, that is, for footprint. What a
 release costs in latency at the moment it happens, under a limit, is not
@@ -106,7 +106,7 @@ characterised across allocators.
 
 ## 3.5 Benchmarking methodology
 
-Mytkowicz et al. [16] is the paper I keep returning to while building the
+Mytkowicz et al. [18] is the paper I keep returning to while building the
 harness. Its demonstration that link order and environment size can change
 measured performance by more than the optimisation under study is the reason
 the harness randomises run order, records its environment fingerprint with
@@ -127,18 +127,18 @@ swept, not merely present.
 | mimalloc [12] | allocator | throughput, footprint | no | measured | no | no |
 | snmalloc [14] | allocator, message pattern | throughput | no | no | no | no |
 | Johnstone & Wilson [10] | allocator policy | fragmentation | no | outcome, not input | no | no |
-| Mesh [18] | compaction on/off | resident footprint | no | outcome | no | no |
-| Reconsidering Reconsidering [20] | heap age, allocator | throughput, footprint | no | **controlled** | no | no |
+| Mesh [20] | compaction on/off | resident footprint | no | outcome | no | no |
+| Reconsidering Reconsidering [23] | heap age, allocator | throughput, footprint | no | **controlled** | no | no |
 | Tales of the Tail [13] | system-level sources | request p99 | partially | no | **yes**, at request level | **yes**, at request level |
-| Memory at Your Service [17] | pressure, allocator | query latency | **yes** | no | partly | partly, to two causes |
-| Adaptive subrelease [15] | release policy | footprint, hugepage coverage | implicitly | **controlled** | no | no |
-| TMO [21] | offloading policy | memory saved, PSI | **yes** | no | no | no |
+| Memory at Your Service [19] | pressure, allocator | query latency | **yes** | no | partly | partly, to two causes |
+| Adaptive subrelease [17] | release policy | footprint, hugepage coverage | implicitly | **controlled** | no | no |
+| TMO [24] | offloading policy | memory saved, PSI | **yes** | no | no | no |
 | **This work** | allocator × limit × fragmentation × threads | **per-allocation latency distribution** | **controlled** | **controlled** | **yes, at the allocation call** | **yes, per mechanism** |
 
 Reading down the columns: memory pressure has been controlled before, and
 fragmentation has been controlled before, but not together and not with the
 latency distribution as the outcome. The two rows that come closest each have a
-specific gap. [20] controls the heap state but measures throughput. [17]
+specific gap. [23] controls the heap state but measures throughput. [19]
 controls the pressure and measures latency, but only to motivate a new design,
 and without fragmentation as a variable.
 
@@ -147,7 +147,7 @@ and without fragmentation as a variable.
 **The same.** My workload generator is conventional: a multithreaded program
 allocating from a declared size distribution, in the tradition of the synthetic
 benchmarks used throughout this literature. My preconditioning procedure is
-adapted from [20] rather than invented. My choice of allocators is simply the
+adapted from [23] rather than invented. My choice of allocators is simply the
 set in mainstream use. The four candidate mechanisms I attribute to are all
 described in the existing work; I am not proposing a new theory of why
 allocation is sometimes slow.
@@ -208,8 +208,8 @@ a regime that paper did not examine.
   between-allocator spread at defaults.
 
 **Where I expect to be weaker than the literature.** My platform is a
-virtualised kernel on a laptop, not the warehouse-scale fleets of [9], [15],
-[11] and [21]. Those papers have access to real production workloads at a scale
+virtualised kernel on a laptop, not the warehouse-scale fleets of [9], [17],
+[11] and [24]. Those papers have access to real production workloads at a scale
 I cannot approach, and their footprint results are more trustworthy than mine
 will be for that reason. My contribution is a measurement regime and a method,
 demonstrated at pilot scale, not a fleet-scale result.

@@ -1,0 +1,265 @@
+% Bibliography for "Allocator Tail Latency Under Memory Pressure".
+%
+% Typeset with ACM-Reference-Format.bst, which ships with the acmart class.
+% The formatted list in references.md is the same data rendered by hand for
+% the .docx build; this file is what the manuscript PDF uses, so that the
+% reference format is produced by ACM's own style file rather than by me.
+%
+% Metadata for every entry with a DOI was taken from Crossref, and the arXiv
+% entry from the arXiv API, rather than copied from another paper's
+% bibliography. Author lists are complete, not truncated.
+
+@article{barroso2017microseconds,
+  author    = {Barroso, Luiz and Marty, Mike and Patterson, David and Ranganathan, Parthasarathy},
+  title     = {Attack of the killer microseconds},
+  journal   = {Communications of the ACM},
+  volume    = {60},
+  number    = {4},
+  pages     = {48--54},
+  year      = {2017},
+  doi       = {10.1145/3015146}
+}
+
+@inproceedings{berger2000hoard,
+  author    = {Berger, Emery D. and McKinley, Kathryn S. and Blumofe, Robert D. and Wilson, Paul R.},
+  title     = {Hoard: a scalable memory allocator for multithreaded applications},
+  booktitle = {Proceedings of the Ninth International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS IX)},
+  pages     = {117--128},
+  year      = {2000},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/378993.379232}
+}
+
+@inproceedings{berger2002reconsidering,
+  author    = {Berger, Emery D. and Zorn, Benjamin G. and McKinley, Kathryn S.},
+  title     = {Reconsidering custom memory allocation},
+  booktitle = {Proceedings of the 17th ACM SIGPLAN Conference on Object-Oriented Programming, Systems, Languages, and Applications (OOPSLA '02)},
+  pages     = {1--12},
+  year      = {2002},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/582419.582421}
+}
+
+@article{dean2013tail,
+  author    = {Dean, Jeffrey and Barroso, Luiz Andr\'{e}},
+  title     = {The tail at scale},
+  journal   = {Communications of the ACM},
+  volume    = {56},
+  number    = {2},
+  pages     = {74--80},
+  year      = {2013},
+  doi       = {10.1145/2408776.2408794}
+}
+
+@inproceedings{evans2006jemalloc,
+  author    = {Evans, Jason},
+  title     = {A scalable concurrent malloc(3) implementation for {FreeBSD}},
+  booktitle = {Proceedings of BSDCan 2006},
+  address   = {Ottawa, Canada},
+  year      = {2006},
+  url       = {https://people.freebsd.org/~jasone/jemalloc/bsdcan2006/jemalloc.pdf}
+}
+
+@misc{fsf-glibc-tunables,
+  author       = {{Free Software Foundation}},
+  title        = {The {GNU} {C} Library Reference Manual: Memory Allocation Tunables},
+  howpublished = {\url{https://www.gnu.org/software/libc/manual/html_node/Memory-Allocation-Tunables.html}},
+  note         = {Retrieved 14 December 2026},
+  year         = {[n.d.]}
+}
+
+@misc{google-tcmalloc,
+  author       = {{Google}},
+  title        = {{TCMalloc} Overview},
+  howpublished = {\url{https://google.github.io/tcmalloc/overview.html}},
+  note         = {Retrieved 14 December 2026},
+  year         = {[n.d.]}
+}
+
+@book{gorman2004linuxvm,
+  author    = {Gorman, Mel},
+  title     = {Understanding the {Linux} Virtual Memory Manager},
+  publisher = {Prentice Hall PTR},
+  address   = {Upper Saddle River, NJ, USA},
+  year      = {2004}
+}
+
+@inproceedings{hunter2021fleet,
+  author    = {Hunter, A. H. and Kennelly, Chris and Turner, Paul and Gove, Darryl and Moseley, Tipp and Ranganathan, Parthasarathy},
+  title     = {Beyond malloc efficiency to fleet efficiency: a hugepage-aware memory allocator},
+  booktitle = {Proceedings of the 15th USENIX Symposium on Operating Systems Design and Implementation (OSDI '21)},
+  pages     = {257--273},
+  year      = {2021},
+  publisher = {USENIX Association}
+}
+
+@inproceedings{johnstone1998fragmentation,
+  author    = {Johnstone, Mark S. and Wilson, Paul R.},
+  title     = {The memory fragmentation problem: solved?},
+  booktitle = {Proceedings of the 1st International Symposium on Memory Management (ISMM '98)},
+  pages     = {26--36},
+  year      = {1998},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/286860.286864}
+}
+
+@inproceedings{lagarcavilla2019farmemory,
+  author    = {Lagar-Cavilla, Andres and Ahn, Junwhan and Souhlal, Suleiman and Agarwal, Neha and Burny, Radoslaw and Butt, Shakeel and Chang, Jichuan and Chaugule, Ashwin and Deng, Nan and Shahid, Junaid and Thelen, Greg and Yurtsever, Kamil Adam and Zhao, Yu and Ranganathan, Parthasarathy},
+  title     = {Software-defined far memory in warehouse-scale computers},
+  booktitle = {Proceedings of the Twenty-Fourth International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS '19)},
+  pages     = {317--330},
+  year      = {2019},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/3297858.3304053}
+}
+
+@incollection{leijen2019mimalloc,
+  author    = {Leijen, Daan and Zorn, Benjamin and de Moura, Leonardo},
+  title     = {Mimalloc: free list sharding in action},
+  booktitle = {Programming Languages and Systems (APLAS 2019)},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {11893},
+  pages     = {244--265},
+  year      = {2019},
+  publisher = {Springer},
+  doi       = {10.1007/978-3-030-34175-6_13}
+}
+
+@inproceedings{li2014tales,
+  author    = {Li, Jialin and Sharma, Naveen Kr. and Ports, Dan R. K. and Gribble, Steven D.},
+  title     = {Tales of the tail: hardware, {OS}, and application-level sources of tail latency},
+  booktitle = {Proceedings of the ACM Symposium on Cloud Computing (SoCC '14)},
+  pages     = {1--14},
+  year      = {2014},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/2670979.2670988}
+}
+
+@inproceedings{lietar2019snmalloc,
+  author    = {Li\'{e}tar, Paul and Butler, Theodore and Clebsch, Sylvan and Drossopoulou, Sophia and Franco, Juliana and Parkinson, Matthew J. and Shamis, Alex and Wintersteiger, Christoph M. and Chisnall, David},
+  title     = {snmalloc: a message passing allocator},
+  booktitle = {Proceedings of the 2019 ACM SIGPLAN International Symposium on Memory Management (ISMM '19)},
+  pages     = {122--135},
+  year      = {2019},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/3315573.3329980}
+}
+
+@misc{linux-cgroup-v2,
+  author       = {{Linux Kernel Documentation}},
+  title        = {Control Group v2},
+  howpublished = {\url{https://docs.kernel.org/admin-guide/cgroup-v2.html}},
+  note         = {Retrieved 14 December 2026},
+  year         = {[n.d.]}
+}
+
+@misc{linux-psi,
+  author       = {{Linux Kernel Documentation}},
+  title        = {{PSI} -- Pressure Stall Information},
+  howpublished = {\url{https://docs.kernel.org/accounting/psi.html}},
+  note         = {Retrieved 14 December 2026},
+  year         = {[n.d.]}
+}
+
+@inproceedings{maas2021subrelease,
+  author    = {Maas, Martin and Kennelly, Chris and Nguyen, Khanh and Gove, Darryl and McKinley, Kathryn S. and Turner, Paul},
+  title     = {Adaptive huge-page subrelease for non-moving memory allocators in warehouse-scale computers},
+  booktitle = {Proceedings of the 2021 ACM SIGPLAN International Symposium on Memory Management (ISMM '21)},
+  pages     = {28--38},
+  year      = {2021},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/3459898.3463905}
+}
+
+@inproceedings{mytkowicz2009wrongdata,
+  author    = {Mytkowicz, Todd and Diwan, Amer and Hauswirth, Matthias and Sweeney, Peter F.},
+  title     = {Producing wrong data without doing anything obviously wrong!},
+  booktitle = {Proceedings of the 14th International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS '09)},
+  pages     = {265--276},
+  year      = {2009},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/1508244.1508275}
+}
+
+@inproceedings{pi2021memoryservice,
+  author    = {Pi, Aidi and Zhao, Junxian and Wang, Shaoqi and Zhou, Xiaobo},
+  title     = {Memory at your service: fast memory allocation for latency-critical services},
+  booktitle = {Proceedings of the 22nd International Middleware Conference (Middleware '21)},
+  pages     = {185--197},
+  year      = {2021},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/3464298.3493394}
+}
+
+@inproceedings{powers2019mesh,
+  author    = {Powers, Bobby and Tench, David and Berger, Emery D. and McGregor, Andrew},
+  title     = {Mesh: compacting memory management for {C/C++} applications},
+  booktitle = {Proceedings of the 40th ACM SIGPLAN Conference on Programming Language Design and Implementation (PLDI '19)},
+  pages     = {333--346},
+  year      = {2019},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/3314221.3314582}
+}
+
+@article{robson1971store,
+  author    = {Robson, J. M.},
+  title     = {An estimate of the store size necessary for dynamic storage allocation},
+  journal   = {Journal of the ACM},
+  volume    = {18},
+  number    = {3},
+  pages     = {416--423},
+  year      = {1971},
+  doi       = {10.1145/321650.321658}
+}
+
+@misc{tene-hdrhistogram,
+  author       = {Tene, Gil},
+  title        = {{HdrHistogram}: a high dynamic range histogram},
+  howpublished = {\url{http://hdrhistogram.org/}},
+  note         = {Retrieved 14 December 2026},
+  year         = {[n.d.]}
+}
+
+@inproceedings{vankempen2026reconsidering,
+  author    = {van Kempen, Nicolas and Berger, Emery D.},
+  title     = {Reconsidering ``Reconsidering Custom Memory Allocation''},
+  booktitle = {Proceedings of the 2026 ACM SIGPLAN International Symposium on Memory Management (ISMM '26)},
+  year      = {2026},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/3814942.3816132},
+  note      = {arXiv:2605.17119}
+}
+
+@inproceedings{weiner2022tmo,
+  author    = {Weiner, Johannes and Agarwal, Niket and Schatzberg, Dan and Yang, Leon and Wang, Hao and Sanouillet, Blaise and Sharma, Bikash and Heo, Tejun and Jain, Mayank and Tang, Chunqiang and Skarlatos, Dimitrios},
+  title     = {{TMO}: transparent memory offloading in datacenters},
+  booktitle = {Proceedings of the 27th ACM International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS '22)},
+  pages     = {609--621},
+  year      = {2022},
+  publisher = {ACM},
+  address   = {New York, NY, USA},
+  doi       = {10.1145/3503222.3507731}
+}
+
+@incollection{wilson1995survey,
+  author    = {Wilson, Paul R. and Johnstone, Mark S. and Neely, Michael and Boles, David},
+  title     = {Dynamic storage allocation: a survey and critical review},
+  booktitle = {Memory Management (IWMM 1995)},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {986},
+  pages     = {1--116},
+  year      = {1995},
+  publisher = {Springer},
+  doi       = {10.1007/3-540-60368-9_19}
+}
