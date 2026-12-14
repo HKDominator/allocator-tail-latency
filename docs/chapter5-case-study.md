@@ -50,7 +50,154 @@ is not distinguishable from the platform and is reported but never argued from.
 
 The instrument's own memory is 15.5 MB against a 192 MB live-set target (8.1%).
 
-## 5.2 The unconstrained baseline
+## 5.2 The method on one small run, step by step
+
+Every number in the rest of this chapter comes out of a pipeline -- calibrate,
+resolve the limit, run, record, pool, subtract a floor, attribute -- and a
+campaign of 168 runs is the wrong object on which to check that the pipeline
+does what §4 says it does. This section runs the same pipeline on something
+small enough to follow by hand: two allocators, one thread, a 32 MB live set,
+two-second runs, two points on the pressure axis, two repetitions. Eight runs,
+0.3 minutes. The configuration is `orchestrator/configs/worked-example.json`
+and the records are in `results/worked-example/`.
+
+**Nothing in this section is a result.** The live set is far too small and the
+runs far too short for any percentile here to say anything about an allocator.
+The point is the arithmetic.
+
+### Step 1: calibration turns an allocator into a number of bytes
+
+The live-set target is 33,554,432 bytes (32 MiB), which is what the workload
+holds live. What each allocator *occupies* to hold it is measured, not assumed:
+
+| Allocator | peak RSS | ratio to live set | ops/s |
+|---|---|---|---|
+| glibc | 47,861,760 B (45.6 MiB) | 1.43 | 16.0M |
+| mimalloc | 63,197,184 B (60.3 MiB) | 1.88 | 18.2M |
+
+Already the reason §4.3 normalises the axis is visible: mimalloc holds 32%
+more memory than glibc for the same live set, so a limit expressed in megabytes
+would squeeze the two allocators by different amounts and the comparison would
+confound appetite with response.
+
+### Step 2: µ resolves to a different limit for each allocator
+
+µ = 1.2 means 1.2 times *that allocator's own* peak:
+
+- glibc: 1.2 × 47,861,760 = **57,434,112 bytes**
+- mimalloc: 1.2 × 63,197,184 = **75,836,620 bytes**
+
+This is checkable in the other direction too. The run record for
+`W1-glibc-mu1_2-fragnone-t1-x0-random-r0` carries `cgroup.limit_bytes =
+57434112`, read back from the cgroup the process actually ran in rather than
+copied from the configuration, together with `cgroup.swap_max_bytes =
+57434112`, which is `swap_factor: 1.0` applied to the same figure. A limit that
+failed to apply shows up here as a mismatch rather than as a quietly
+unconstrained run; what the multiplier should be a multiple of in the first
+place is §5.9's opening error.
+
+### Step 3: the run measures its own clock before it measures anything else
+
+The same record's `clock` block, from 200,000 calibration samples taken before
+the workload starts:
+
+| | |
+|---|---|
+| resolution | 1 ns |
+| minimum delta between two reads | 30 ns |
+| p50 / p99 / p99.9 | 30 / 41 / 60 ns |
+| **worst single pair** | **219,630 ns** |
+
+The last line is the one that matters. On an idle process doing nothing but
+reading the clock twice, one pair took 220 µs. Any allocation sample at or
+below that figure cannot be distinguished from a host-level stall, and §4.5.2
+is the argument for subtracting it per run rather than campaign-wide.
+
+### Step 4: one run produces one record
+
+That run: 10,782,440 operations in 2.500 s, of which 3,594,150 were `malloc`
+calls, with a peak live set of 34,775,530 bytes against the 33,554,432 asked
+for, a final fragmentation figure of 0.111, and 2,733,240 bytes charged to the
+instrument itself and reported separately -- the quantity §5.9's third error
+was about.
+
+Its `malloc` distribution:
+
+| count | mean | p50 | p90 | p99 | p99.9 | p99.99 | min | max |
+|---|---|---|---|---|---|---|---|---|
+| 3,594,150 | 109.1 ns | 80 | 210 | 410 | 741 | 8,551 | 30 | 1,141,883 |
+
+### Step 5: the histogram, and what its error bound actually is
+
+The record keeps the histogram, not just the percentiles: 3 significant
+figures, 1,024 sub-buckets per half, lowest trackable value 1 ns, highest
+60 s, 27,648 counters, `overflow = 0`, `total = 3,594,150`, `sum =
+392,247,310`.
+
+Two checks a reader can do with a calculator:
+
+- **The mean is the histogram's.** 392,247,310 ÷ 3,594,150 = 109.13 ns, which
+  is the `mean` field above. The percentiles and the raw counts are not two
+  independent reports that might disagree.
+- **The quantile error is bounded and small.** With 1,024 sub-buckets per
+  half, the bucket containing a value *v* has width 1 ns for *v* below 2,048,
+  and 2^k ns for *v* in [1024·2^k, 2048·2^k). So p99.9 = 741 ns is **exact**;
+  p99.99 = 8,551 ns sits in [8192, 16384) with width 8 ns, an error of 0.09%;
+  the maximum, 1,141,883 ns, sits in a bucket of width 1,024 ns, again 0.09%.
+  This is what §4.5.3 means by bounded relative error, in numbers.
+
+### Step 6: repetitions pool by addition, not by averaging
+
+The two repetitions of that cell merge into one distribution of 6,926,309
+samples with p99.9 = 801 ns. Merging histograms is element-wise addition of
+counters, which gives exactly the distribution one longer run would have
+produced; averaging two p99.9 figures would not. The spread between the two
+repetitions is reported beside it -- here 11.6% of the median across the four
+cells, worst case 22.2% -- because with two or three repetitions that spread is
+an observed range and not a confidence interval (§4.8).
+
+Pooled, the whole example reads:
+
+| Allocator | µ | samples | mean | p50 | p99.9 | ops/s |
+|---|---|---|---|---|---|---|
+| glibc | — | 6,262,187 | 125.5 ns | 87 | 961 ns | 3.76M |
+| glibc | 1.20 | 6,926,309 | 111.7 ns | 80 | 801 ns | 4.16M |
+| mimalloc | — | 8,110,845 | 89.3 ns | 60 | 651 ns | 4.86M |
+| mimalloc | 1.20 | 7,620,605 | 103.4 ns | 70 | 668 ns | 4.57M |
+
+At this size the constrained cell is no worse than the unconstrained one, which
+is exactly what §2.5 predicts for a limit generous enough that no reclaim
+happens: a limit that never binds costs nothing. It is also why a pilot needs
+cells where the limit *does* bind, and why the campaign in §5.4 goes to
+µ = 0.90.
+
+### Step 7: one outlier, and why it is not attributed
+
+Across the eight runs the harness captured 1,257 samples above the 50 µs
+capture threshold and dropped none. Take the first one in the record above: a
+`free` of a 4,096-byte block that took **200,322 ns**, with
+`minflt = majflt = madvise = munmap = mmap = contended = preempted = blocked =
+0` and `fwin = 75`.
+
+Two things disqualify it, in the order §4.6 applies them.
+
+1. **It is below this run's own floor.** The floor is 219,630 ns for this run,
+   from Step 3. A 200 µs sample on a machine whose idle clock pair reached
+   220 µs is not evidence of allocator behaviour. Across the example, 748 of
+   the 1,257 events (59.5%) fall at or below their own run's floor.
+2. **What evidence it has is windowed.** Every exact counter is zero. `fwin`
+   says the fault evidence covers a window of 75 operations rather than this
+   call, and §4.6 discards windowed evidence rather than crediting it to one
+   sample. In this example 1,253 of 1,257 events are in that position, and of
+   the 509 events above the floor, **zero** are attributed to a single
+   mechanism.
+
+That is H3's failure reproduced on eight runs, which is the useful thing about
+putting it here: the attribution problem is not a property of the pilot's
+scale or of its workload. It is a property of what this instrument can see, and
+§5.8 quantifies it on the full campaign.
+
+## 5.3 The unconstrained baseline
 
 Clean heap, no limit, four threads: the conditions the published literature
 measures in. No hypothesis is tested here. This is the reference ranking that
@@ -81,7 +228,7 @@ The tail is where the allocators differ most. The spread between best and worst
 is 1.6× at the median, 3.6× at p99, 2.8× at p99.9 and 6.4× at p99.99. The
 median barely separates them.
 
-## 5.3 The pressure sweep (H1)
+## 5.4 The pressure sweep (H1)
 
 The limit is a multiple of each allocator's own unconstrained peak resident
 set, so every allocator is squeezed by the same proportion of its own appetite.
@@ -141,7 +288,7 @@ range and I do not read anything into it.
 
 ![Figure 2. The same comparison expressed as spreads. The distance between the best and worst allocator grows twelvefold faster at p99.9 than at the mean once the limit falls below what the allocator wants.](figures/fig3-divergence.png)
 
-## 5.4 Does the clean-heap ranking survive? (H2)
+## 5.5 Does the clean-heap ranking survive? (H2)
 
 Kendall's tau-b between the ordering by p99.9 at the unconstrained clean
 baseline and the ordering in each constrained cell.
@@ -166,7 +313,7 @@ This is the result with the most practical consequence. Choosing an allocator
 from published clean-heap benchmarks and deploying it under a memory limit can
 select precisely the worst of the four.
 
-## 5.5 Fragmentation, and a cell that did not survive
+## 5.6 Fragmentation, and a cell that did not survive
 
 Intensity 0 leaves the surviving objects contiguous, intensity 1 interleaves
 them one-for-one with the holes. Both hold the same volume live, so any
@@ -222,7 +369,7 @@ finer sweep around the threshold than three limit points can provide, and a
 treatment of non-completing cells that the current statistical model does not
 have.
 
-## 5.6 Design against configuration (H4)
+## 5.7 Design against configuration (H4)
 
 jemalloc only, at µ = 0.90 on an interleaved heap, with its page-return policy
 swept through `MALLOC_CONF`.
@@ -248,7 +395,7 @@ The dropped-outlier column is itself a measurement. Eager decay produced roughly
 setting; it releases pages so aggressively that the capture buffer, sized for
 20,000 per thread, overflowed. The release syscalls are the slow events.
 
-## 5.7 What the slow allocations were doing (H3)
+## 5.8 What the slow allocations were doing (H3)
 
 | Allocator | captured | platform | above floor | page return | page fault | other | unexplained | page returns observable |
 |---|---|---|---|---|---|---|---|---|
@@ -284,7 +431,7 @@ The fix is the eBPF attribution the plan originally specified, which this kernel
 cannot provide. A cheaper partial fix is to raise the capture threshold so that
 fewer, slower events are captured and the baseline can be refreshed around each.
 
-## 5.8 Four measurement errors
+## 5.9 Four measurement errors
 
 Each of these produced plausible numbers. Three were caught by the apparatus
 rather than by me reading output.
@@ -333,11 +480,138 @@ a maximum thirty times worse. A run now compares its wall-clock span against the
 time it can account for and rejects itself if more than a minute is unexplained.
 The check caught one further suspended run in the second campaign.
 
-## 5.9 Summary
+## 5.10 The swap-free regime, and a second platform
+
+Everything above was measured with swap configured, which §2.5 identified as the
+condition the pressure axis depends on. This section tests that identification
+rather than assuming it, on two machines.
+
+### Why the question arose
+
+The campaign was moved to a research cluster -- `GPUGTX1080-N13`, Debian 12,
+Linux 6.1, a 16-core Xeon E5-2620 v4 with 110 GB of memory, itself a KVM guest
+-- to replicate the pilot on larger and less virtualised hardware. Two things
+were found there. The calibration reproduced the laptop's allocator footprints
+to within 2%, every ratio landing inside the 1.60 to 1.82 band §5.9 predicts,
+which is a clean statement that the instrument transfers between machines. And
+the box has **no swap device at all**, so the pressure sweep could not be run
+on it as designed: in a gate campaign every cell at µ ≤ 1.0 was killed, every
+cell at µ ≥ 1.1 survived apart from a single mimalloc repetition at µ = 1.2,
+and p99.9 across the surviving cells did not move with µ.
+
+That result on its own is an anecdote about one machine, because machine and
+condition are confounded: the cluster differs from the laptop in hardware *and*
+in having no swap, and §5.1's noise-floor comparison shows the hardware
+difference to be smaller than expected. So the arm was re-run here, on the
+laptop, with `swap_factor: 0` and everything else identical -- same seed, same
+workload block, same three repetitions, and the pilot's own calibration file so
+that each µ resolves to the same limit **in bytes** as it did with swap. The
+configuration is `orchestrator/configs/swapfree-pressure.json`; the records are
+in `results/swapfree-pressure/`.
+
+### Survival
+
+Sixty runs, of which 37 completed and 23 were killed, in 12.4 minutes.
+
+| µ | glibc | jemalloc | tcmalloc | mimalloc |
+|---|---|---|---|---|
+| 0.90 | 0/3 | 0/3 | 0/3 | 0/3 |
+| 1.00 | 0/3 | **2/3** | **1/3** | 0/3 |
+| 1.10 | 3/3 | 3/3 | 3/3 | **1/3** |
+| 1.20 | 3/3 | 3/3 | 3/3 | 3/3 |
+| 1.40 | 3/3 | 3/3 | 3/3 | 3/3 |
+
+Every one of those cells ran to completion with swap. Twelve of them are the µ
+= 0.90 and µ = 1.00 rows of §5.4, which produced the evidence for H1 and H2;
+without swap, nine of those twelve runs do not produce a latency distribution at
+all, because the process is dead.
+
+The prediction stated before this arm was run was that the laptop would also
+lose every cell at µ ≤ 1.0 and that its surviving cells would be flat in µ. The
+second half is confirmed below. **The first half is confirmed at µ = 0.90 and
+falsified at µ = 1.00**, where three runs of twelve survived. The boundary is
+not a step at a fixed µ: it is a stochastic threshold, and at µ = 1.00 -- a
+limit set exactly at the allocator's own measured peak -- survival is close to a
+coin flip. That is the more informative answer, and it is the kind of detail a
+single repetition per cell cannot see.
+
+It also settles a question the cluster left open. There, mimalloc survived µ =
+1.1, died at µ = 1.2 and survived µ = 1.4, on one repetition each, which looked
+either like fragility or like noise. Here, with three repetitions, mimalloc dies
+in two runs of three at µ = 1.1 and survives all three at µ = 1.2 and µ = 1.4.
+Its survival threshold is simply higher than the other three allocators' -- it
+is the only one that needs µ ≥ 1.2 to run reliably -- and the cluster's
+non-monotone ordering was the noise, not a fragility ranking.
+
+### Latency, among the cells that lived
+
+p99.9 of `malloc`, pooled per cell. The mimalloc row at µ = 1.10 rests on the
+single repetition that survived and is marked accordingly.
+
+| Allocator | µ = 1.10 | µ = 1.20 | µ = 1.40 |
+|---|---|---|---|
+| glibc | 4.08 µs | 4.02 µs | 3.31 µs |
+| jemalloc | 2.42 µs | 2.45 µs | 2.42 µs |
+| tcmalloc | 3.10 µs | 3.38 µs | 3.34 µs |
+| mimalloc | 1.04 µs *(n = 1)* | 1.11 µs | 1.09 µs |
+
+The run-to-run range over this arm is 6.8% of the median, worst case 64%.
+Against that, **nothing in this table moves with µ.** Changing the limit changes
+nothing until it kills the process, which is the shape the cluster reported and
+is now reproduced on different hardware under the same condition.
+
+The spread between allocators tells the same story from the other side:
+
+| µ | spread at p99.9 | spread at the mean | tail ÷ mean |
+|---|---|---|---|
+| 1.40 | 3.07× | 2.19× | 1.40 |
+| 1.20 | 3.63× | 2.36× | 1.54 |
+| 1.10 | 3.91× | 2.56× | 1.53 |
+| 1.00 | 1.30× | 1.33× | 0.98 |
+
+Compare §5.4's with-swap figures: 2.10 unconstrained, 1.41 at µ = 1.20, 1.10 at
+µ = 1.00, and **12.02 at µ = 0.90**. Without swap the ratio never leaves the
+band the unconstrained baseline already occupies. **The divergence H1 measures
+does not appear at any limit this workload survives.**
+
+### What this establishes, and what it does not
+
+The 2×2 the cluster asked for is now three-quarters filled:
+
+| | with swap | swap-free |
+|---|---|---|
+| laptop, WSL2 | §5.3 to §5.9 | this section |
+| cluster, KVM | impossible, no swap device | gate campaign, above |
+
+Laptop-with-swap against laptop-without, on fixed hardware and byte-identical
+limits, isolates the mechanism: **the H1 divergence and the mimalloc collapse at
+µ = 0.90 are produced by reclaim, not by the memory limit as such.** Where the
+kernel has somewhere to put anonymous pages it reclaims them, the workload pays
+for that in its tail, and the allocators differ enormously in what they pay.
+Where it has nowhere to put them, there is no gradient to measure and the only
+available outcome is death. A memory limit by itself does not make allocation
+slow. A memory limit that forces reclaim does.
+
+Two limits on this comparison, both stated rather than buried:
+
+- **The two arms were measured three weeks apart on the same machine.** At µ =
+  1.20 the swap-free p99.9 is 1.4 to 1.7 times the with-swap value for all four
+  allocators, uniformly. A uniform shift across every allocator is more
+  consistent with a noisier host than with a condition effect, and this arm's
+  idle floor is worse -- a worst single sample of 448 µs against the 26 to 180
+  µs of §5.1. The *absolute* levels across conditions should therefore not be
+  compared; the shape in µ and the survival pattern should, and both are
+  measured within a single arm.
+- **The cluster's records are not in this repository.** Its numbers are quoted
+  from the deployment report written on that machine, not recomputed here, and
+  the fourth cell of the 2×2 is unobtainable by construction: a machine with no
+  swap device cannot be run with swap.
+
+## 5.11 Summary
 
 | Hypothesis | Verdict | Evidence |
 |---|---|---|
-| H1 — the tail diverges where the mean does not | **supported** | tail spread 63.6× against mean spread 5.3× at µ = 0.90 |
+| H1 — the tail diverges where the mean does not | **supported, with swap** | tail spread 63.6× against mean spread 5.3× at µ = 0.90; the divergence is absent in every swap-free cell that survives (§5.10) |
 | H2 — the clean-heap ranking does not transfer | **supported** | all 7 constrained cells reorder; tau = −0.333 at µ = 0.90 |
 | H3 — tail events can be attributed to mechanisms | **not supported** | 77–98% unexplained; 98.6% of evidence is windowed |
 | H4 — configuration matters as much as design | **supported** | 8.45× within jemalloc against 2.2–5.1× between allocators |
@@ -350,8 +624,17 @@ and in one cell stops running at all. And an allocator's page-return setting
 moves its tail further than the choice of allocator does, which means the
 question "which allocator?" is less consequential than "configured how?"
 
-What this pilot does not establish is the mechanism. H3 failed for an
-instrumental reason that is understood and quantified, and until it is fixed the
-account of *why* mimalloc collapses at µ = 0.90 rests on 17% of its outliers
-rather than on most of them. That is the first thing the full campaign has to
-address.
+H1's verdict carries a condition that §5.10 established and the earlier sections
+could not: the divergence is a property of the *reclaim* a limit forces, not of
+the limit. On the same machine with the same limits in bytes and no swap, the
+tail-to-mean ratio stays inside the band the unconstrained baseline already
+occupies at every µ the workload survives, and the cells that produced the
+H1 evidence do not run at all. Any deployment reasoning from these numbers has
+to know which of the two regimes it is in, and container deployments are
+routinely in the second.
+
+What this pilot does not establish is the mechanism at the level H3 asked for.
+H3 failed for an instrumental reason that is understood and quantified, and
+until it is fixed the account of *why* mimalloc collapses at µ = 0.90 rests on
+17% of its outliers rather than on most of them. That is the first thing the
+full campaign has to address.
