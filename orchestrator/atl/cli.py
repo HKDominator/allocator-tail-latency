@@ -216,10 +216,16 @@ def cmd_analyse(args) -> int:
         print(f"  worst over {floor['runs']:>3} runs     {floor['worst_ns']:>10,.0f} ns")
         if floor["worst_ns"] > 10_000:
             print("  A process doing nothing but reading the clock twice saw stalls")
-            print("  this large. They carry no page faults and no context switches")
-            print("  because they happen at the hypervisor, where no guest counter")
-            print("  can see them. Samples below this cannot be attributed to an")
-            print("  allocator.")
+            print("  this large, carrying no page faults and no context switches.")
+            if floor.get("virtualised"):
+                print("  This host is virtualised, where that is the signature of the")
+                print("  hypervisor descheduling the virtual CPU: the guest kernel")
+                print("  never observes it and no guest counter can record it.")
+            else:
+                print("  Nothing in these records identifies the host as virtualised,")
+                print("  so the cause is not established here -- only the size.")
+            print("  Either way, samples below this floor cannot be attributed to")
+            print("  an allocator.")
 
     # Attribution.
     att = analyze.attribute(usable)

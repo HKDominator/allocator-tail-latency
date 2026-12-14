@@ -355,9 +355,11 @@ def noise_floor(records) -> dict:
     clock-pair cost of 30 ns and a p99.9 of about 60 ns -- and a *maximum*
     between 26 and 180 microseconds across runs, on a process doing nothing but
     reading the clock. Stalls that size show no page faults and no context
-    switches, because they happen at the hypervisor: the host deschedules the
-    whole virtual CPU and the guest kernel never sees it, so no guest-side
-    counter can record it.
+    switches. Where the host is virtualised that is the signature of the
+    hypervisor descheduling the whole virtual CPU, which the guest kernel never
+    sees and no guest-side counter can record. Where it is not, the stall is
+    measured just the same but its cause is not established here, and the
+    returned ``virtualised`` flag says which of the two the caller may claim.
 
     The consequence is reported rather than worked around: samples below this
     floor cannot be attributed to allocator behaviour, no matter how carefully
@@ -367,7 +369,17 @@ def noise_floor(records) -> dict:
     p999s = []
     p99s = []
     medians = []
+    # Whether the *cause* of a large floor can be named, as opposed to the
+    # floor being measured. A guest-invisible stall is the signature of a
+    # hypervisor descheduling the virtual CPU, but that explanation is only
+    # available where the records say the host is virtualised; asserting it
+    # unconditionally would be false on bare metal, and the explanation would
+    # then be the one thing in the output with no evidence behind it.
+    virtualised = False
     for rec in records:
+        env = rec.raw.get("environment") or {}
+        if env.get("is_wsl"):
+            virtualised = True
         clock = rec.raw.get("clock")
         if not clock:
             continue
@@ -395,6 +407,7 @@ def noise_floor(records) -> dict:
         "worst_ns": max(maxima),
         "typical_worst_ns": statistics.median(maxima),
         "runs": len(maxima),
+        "virtualised": virtualised,
     }
 
 
