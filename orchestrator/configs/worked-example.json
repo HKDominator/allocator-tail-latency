@@ -1,0 +1,71 @@
+{
+  "name": "worked-example",
+  "_comment": [
+    "A deliberately tiny campaign whose only purpose is to be followed by hand.",
+    "It exists because every number in the pilot comes out of a pipeline --",
+    "calibration, limit resolution, per-thread histograms, pooling across",
+    "repetitions, a per-run noise floor, outlier attribution -- and a reader",
+    "cannot check that pipeline against a campaign of 168 runs. Eight runs of",
+    "two seconds can be checked.",
+    "",
+    "Two allocators rather than four, one thread rather than four, a 32 MB live",
+    "set rather than 192 MB, and two points on the pressure axis: unconstrained",
+    "and mu = 1.2. mu = 1.2 rather than something tighter because the example",
+    "has to produce a distribution to walk through, and the swap-free and",
+    "tight-limit cells produce a corpse instead.",
+    "",
+    "Nothing here is reported as a result. The numbers are illustrative of the",
+    "method, and the live set is far too small for a percentile from it to say",
+    "anything about an allocator."
+  ],
+
+  "seed": 7,
+  "repetitions": 2,
+
+  "workload": {
+    "duration_ms": 2000,
+    "warmup_ms": 500,
+    "live_mb": 32,
+    "max_objects": 200000,
+    "sizes": "0.7:uniform(64,2048);0.3:fixed(4096)",
+    "touch": 1.0,
+    "outlier_threshold_ns": 50000,
+    "outlier_capacity": 5000,
+    "fault_refresh_ops": 256,
+    "limit_mode": "max",
+    "swap_factor": 1.0,
+    "frag_retain": 0.5,
+    "frag_footprint_mb": 32,
+    "pin_threads": false,
+    "capture_faults": true
+  },
+
+  "experiments": [
+    {
+      "id": "W0",
+      "_purpose": [
+        "Unconstrained, so the walkthrough has a baseline to normalise the",
+        "limit against and a distribution with no reclaim in it."
+      ],
+      "allocators": ["glibc", "mimalloc"],
+      "mu": [null],
+      "frag_intensity": [null],
+      "threads": [1],
+      "cross_thread_free": [0.0]
+    },
+    {
+      "id": "W1",
+      "_purpose": [
+        "The same cell under a limit at 1.2x each allocator's own measured",
+        "peak, which is the step the walkthrough has to make legible: one",
+        "point on the pressure axis is a different number of bytes for each",
+        "allocator."
+      ],
+      "allocators": ["glibc", "mimalloc"],
+      "mu": [1.2],
+      "frag_intensity": [null],
+      "threads": [1],
+      "cross_thread_free": [0.0]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "live_target_bytes": 33554432,
+  "peak_rss": {
+    "glibc": 47861760,
+    "mimalloc": 63197184
+  },
+  "footprint_ratio": {
+    "glibc": 1.4263916015625,
+    "mimalloc": 1.8834228515625
+  },
+  "throughput": {
+    "glibc": 16001050.725655269,
+    "mimalloc": 18199021.728939526
+  },
+  "workload": {
+    "duration_ms": 2000,
+    "warmup_ms": 500,
+    "live_mb": 32,
+    "max_objects": 200000,
+    "sizes": "0.7:uniform(64,2048);0.3:fixed(4096)",
+    "touch": 1.0,
+    "outlier_threshold_ns": 50000,
+    "outlier_capacity": 5000,
+    "fault_refresh_ops": 256,
+    "limit_mode": "max",
+    "swap_factor": 1.0,
+    "frag_retain": 0.5,
+    "frag_footprint_mb": 32,
+    "pin_threads": false,
+    "capture_faults": true
+  }
+}
