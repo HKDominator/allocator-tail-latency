@@ -1,7 +1,10 @@
 # Moving the campaign to a Linux cluster
 
 The pilot in `docs/chapter5-case-study.md` ran on WSL2 on a laptop, under a
-hypervisor whose worst idle clock sample is 3.4 ms. A cluster can do better,
+hypervisor whose worst idle clock sample is 26 to 180 microseconds across runs
+(§4.5.2; the 3.4 ms figure an earlier draft of this runbook quoted is a
+different measurement and the chapter is the one with run records behind it).
+A cluster can do better,
 and may provide two things WSL2 could not — PSI and usable eBPF — which is
 what H3 failed for. But a shared cluster also takes away the thing the pilot
 depended on: an unprivileged, writable cgroup in which to set a memory limit.
@@ -188,8 +191,12 @@ record, so a mismatch shows up in the data rather than silently.
 ## Phase 2 — Build and test
 
 ```sh
-ATL_BUILD_DIR=$HOME/.cache/atl-build scripts/build.sh
+ATL_BUILD_DIR=$HOME/.cache/atl-build bash scripts/build.sh
 ```
+
+`bash scripts/build.sh` rather than `scripts/build.sh`: the file is committed
+without the executable bit, so invoking it directly fails with permission
+denied. Running it through `bash` works whatever the mode is.
 
 That configures, builds and runs the CTest suite. It must be green before
 anything else. It includes a cross-language check that the C histogram and the
@@ -207,7 +214,7 @@ Then:
 
 ```sh
 cd orchestrator
-python3 -m atl check --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD"
+python3 -m atl --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" check
 ```
 
 Read its **Memory limit** line. That is Phase 3's answer, in the orchestrator's
@@ -303,12 +310,16 @@ The change, in `orchestrator/atl/runner.py`:
   self-limited one.
 
 The semantics, which matter more than the code: Slurm's `--mem` sets
-`memory.max`, a hard wall. The pilot deliberately drives pressure with
-**`memory.high`** instead, because `memory.max` kills the process when reclaim
-cannot free enough — a cell that dies yields no latency distribution, and the
-tightest, most interesting end of the axis would simply be missing. This was
-measured, not assumed: a cell at 1.05× the live-set target was SIGKILLed
-before producing data. See the `LIMIT_HIGH` commentary in `runner.py`.
+`memory.max`, a hard wall, and so does the pilot — `pilot.json` sets
+`limit_mode: "max"` and `campaign.py` defaults to it. `memory.high` is retained
+as a separate condition rather than as the primary knob, which is what §4.3.1
+specifies. The hazard a hard wall carries is real and was measured, not
+assumed: `memory.max` kills the process when reclaim cannot free enough, a cell
+that dies yields no latency distribution, and a cell at 1.05× the live-set
+target was SIGKILLed before producing data. What changed after that was the
+*basis* of the multiplier, not the knob: limits became multiples of each
+allocator's own calibrated footprint. See the `LIMIT_HIGH` and
+`DEFAULT_SWAP_FACTOR` commentary in `runner.py`.
 
 So this route reproduces the *cliff* regime, not the gradient. It can
 establish survival thresholds — which is how H5 is already expressed in
@@ -344,8 +355,11 @@ python3 -m atl run configs/pilot.json --allow-unlimited ...
 What you may **not** do is report pressure cells from such a run. There are
 none — every cell measured an unconstrained heap. Also re-measure the clock
 noise floor (Phase 6, step 4) even if you do nothing else: on bare metal the
-3.4 ms worst sample should mostly disappear, and that number currently
-constrains every claim in the chapter.
+26-to-180-microsecond worst sample should shrink, and that number currently
+constrains every claim in the chapter. Measured outcome, December 2026: on the
+cluster it did not shrink much -- p99.9 improved by about a fifth and the worst
+single sample stayed inside the laptop's band -- because that box is a KVM
+guest rather than bare metal.
 
 ---
 
@@ -357,8 +371,8 @@ is broken, which is a different job from producing results.
 
 ```sh
 cd orchestrator
-python3 -m atl run configs/smoke.json --output ~/atl-results \
-        --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD"
+python3 -m atl --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" \
+        run configs/smoke.json --output ~/atl-results
 python3 -m atl analyse ~/atl-results/smoke
 ```
 
@@ -370,8 +384,8 @@ too small for one to mean anything.
 ## Phase 5 — Calibrate. This must come first
 
 ```sh
-python3 -m atl calibrate configs/pilot.json --output ~/atl-results \
-        --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD"
+python3 -m atl --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" \
+        calibrate configs/pilot.json --output ~/atl-results
 ```
 
 The pressure axis is a multiple of each allocator's **own measured peak
@@ -402,8 +416,8 @@ Write the results somewhere other than `results/pilot/`. Keep the laptop
 campaign intact.
 
 ```sh
-python3 -m atl run configs/pilot.json --output ~/atl-results \
-        --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD"
+python3 -m atl --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" \
+        run configs/pilot.json --output ~/atl-results
 python3 -m atl analyse ~/atl-results/pilot
 ```
 
@@ -442,13 +456,13 @@ export ATL_PRELOAD=$HOME/.cache/atl-build/libatl_preload.so
 
 cd "$HOME/allocator-tail-latency/orchestrator" || exit 1
 
-python3 -m atl check --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" || exit 1
+python3 -m atl --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" check || exit 1
 
-python3 -m atl calibrate configs/pilot.json --output "$HOME/atl-results" \
-        --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" || exit 1
+python3 -m atl --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" \
+        calibrate configs/pilot.json --output "$HOME/atl-results" || exit 1
 
-python3 -m atl run configs/pilot.json --output "$HOME/atl-results" \
-        --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" || exit 1
+python3 -m atl --harness "$ATL_HARNESS" --interposer "$ATL_PRELOAD" \
+        run configs/pilot.json --output "$HOME/atl-results" || exit 1
 
 python3 -m atl analyse "$HOME/atl-results/pilot"
 ```
