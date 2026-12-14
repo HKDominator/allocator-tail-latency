@@ -1,0 +1,238 @@
+{
+  "schema": "atl-failures-1",
+  "campaign": "swapfree-pressure",
+  "attempted": 60,
+  "failed": 23,
+  "runs": [
+    {
+      "run_id": "P1-glibc-mu0_9-fragnone-t4-x0-random-r1",
+      "allocator": "glibc",
+      "label": "P1 glibc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 289360281,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "G1-mimalloc-mu1_1-fragnone-t4-x0-random-r2",
+      "allocator": "mimalloc",
+      "label": "G1 mimalloc mu=1.1 clean threads=4 xfree=0",
+      "limit_bytes": 401498521,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-tcmalloc-mu1-fragnone-t4-x0-random-r1",
+      "allocator": "tcmalloc",
+      "label": "P1 tcmalloc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 332414976,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-jemalloc-mu0_9-fragnone-t4-x0-random-r1",
+      "allocator": "jemalloc",
+      "label": "P1 jemalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 329759539,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-glibc-mu1-fragnone-t4-x0-random-r2",
+      "allocator": "glibc",
+      "label": "P1 glibc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 321511424,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-glibc-mu1-fragnone-t4-x0-random-r0",
+      "allocator": "glibc",
+      "label": "P1 glibc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 321511424,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-glibc-mu0_9-fragnone-t4-x0-random-r0",
+      "allocator": "glibc",
+      "label": "P1 glibc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 289360281,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-tcmalloc-mu1-fragnone-t4-x0-random-r2",
+      "allocator": "tcmalloc",
+      "label": "P1 tcmalloc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 332414976,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-jemalloc-mu1-fragnone-t4-x0-random-r1",
+      "allocator": "jemalloc",
+      "label": "P1 jemalloc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 366399488,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-mimalloc-mu0_9-fragnone-t4-x0-random-r0",
+      "allocator": "mimalloc",
+      "label": "P1 mimalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 328498790,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-jemalloc-mu0_9-fragnone-t4-x0-random-r2",
+      "allocator": "jemalloc",
+      "label": "P1 jemalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 329759539,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-tcmalloc-mu0_9-fragnone-t4-x0-random-r1",
+      "allocator": "tcmalloc",
+      "label": "P1 tcmalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 299173478,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-tcmalloc-mu0_9-fragnone-t4-x0-random-r0",
+      "allocator": "tcmalloc",
+      "label": "P1 tcmalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 299173478,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-mimalloc-mu0_9-fragnone-t4-x0-random-r1",
+      "allocator": "mimalloc",
+      "label": "P1 mimalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 328498790,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-tcmalloc-mu0_9-fragnone-t4-x0-random-r2",
+      "allocator": "tcmalloc",
+      "label": "P1 tcmalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 299173478,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "G1-mimalloc-mu1_1-fragnone-t4-x0-random-r1",
+      "allocator": "mimalloc",
+      "label": "G1 mimalloc mu=1.1 clean threads=4 xfree=0",
+      "limit_bytes": 401498521,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-mimalloc-mu1-fragnone-t4-x0-random-r1",
+      "allocator": "mimalloc",
+      "label": "P1 mimalloc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 364998656,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-glibc-mu0_9-fragnone-t4-x0-random-r2",
+      "allocator": "glibc",
+      "label": "P1 glibc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 289360281,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-mimalloc-mu1-fragnone-t4-x0-random-r2",
+      "allocator": "mimalloc",
+      "label": "P1 mimalloc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 364998656,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-mimalloc-mu1-fragnone-t4-x0-random-r0",
+      "allocator": "mimalloc",
+      "label": "P1 mimalloc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 364998656,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-mimalloc-mu0_9-fragnone-t4-x0-random-r2",
+      "allocator": "mimalloc",
+      "label": "P1 mimalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 328498790,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-jemalloc-mu0_9-fragnone-t4-x0-random-r0",
+      "allocator": "jemalloc",
+      "label": "P1 jemalloc mu=0.9 clean threads=4 xfree=0",
+      "limit_bytes": 329759539,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    },
+    {
+      "run_id": "P1-glibc-mu1-fragnone-t4-x0-random-r1",
+      "allocator": "glibc",
+      "label": "P1 glibc mu=1 clean threads=4 xfree=0",
+      "limit_bytes": 321511424,
+      "limit_mode": "max",
+      "returncode": -9,
+      "killed_by_oom": true,
+      "reason": "the kernel could not fit this workload in this limit"
+    }
+  ]
+}

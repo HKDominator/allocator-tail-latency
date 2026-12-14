@@ -1,0 +1,96 @@
+{
+  "name": "swapfree-pressure",
+  "_comment": [
+    "The pilot's pressure arm, re-run with no swap. Requested by the cluster",
+    "session of 14 December (cluster-status.md, section 8), which measured a",
+    "swapless box and could not tell whether its flat-in-mu result came from",
+    "the hardware or from the absence of swap. Machine and condition were",
+    "confounded there; this run breaks the confound by holding the machine",
+    "fixed and changing only the condition.",
+    "",
+    "Everything outside swap_factor is pilot.json verbatim: the same seed, the",
+    "same workload block, the same three repetitions. Run it with",
+    "--calibration results/pilot/calibration.json so that mu resolves to the",
+    "same limit in bytes as it did with swap, rather than to a freshly",
+    "measured peak RSS that would differ by a few megabytes and make the",
+    "comparison approximate.",
+    "",
+    "swap_factor 0.0 sets memory.swap.max to 0, which is the regime a",
+    "Kubernetes container sees. The live set is touched anonymous memory, so",
+    "with no swap it cannot be reclaimed and a hard memory.max can only kill.",
+    "That is the prediction under test, not an assumption: runner.py's",
+    "DEFAULT_SWAP_FACTOR commentary and chapter 4.3.1 both state it, and",
+    "neither has been measured on this machine.",
+    "",
+    "Two arms. P1 is the pilot grid, and pairs cell for cell with the",
+    "with-swap pilot in results/pilot: laptop-swap against laptop-swapfree",
+    "isolates the swap mechanism on fixed hardware. G1 adds the two cells the",
+    "cluster gate measured that the pilot grid lacks, so that",
+    "laptop-swapfree against cluster-swapfree isolates the hardware at a",
+    "fixed condition, and so that flatness in mu can be tested over more",
+    "than one surviving cell."
+  ],
+
+  "seed": 20261114,
+  "repetitions": 3,
+
+  "workload": {
+    "duration_ms": 15000,
+    "warmup_ms": 3000,
+    "live_mb": 192,
+    "max_objects": 1500000,
+    "sizes": "0.55:lognormal(96,1.1);0.25:uniform(256,4096);0.12:fixed(64);0.08:uniform(8192,131072)",
+    "touch": 1.0,
+    "outlier_threshold_ns": 50000,
+    "outlier_capacity": 20000,
+    "fault_refresh_ops": 256,
+    "limit_mode": "max",
+    "swap_factor": 0.0,
+    "frag_retain": 0.5,
+    "frag_footprint_mb": 192,
+    "pin_threads": true,
+    "capture_faults": true
+  },
+
+  "experiments": [
+    {
+      "id": "P1",
+      "_purpose": [
+        "The pilot pressure arm under the swap-free condition. Same id and",
+        "same cells as pilot.json's P1 on purpose: every record here has a",
+        "counterpart in results/pilot that differs in swap and nothing else.",
+        "",
+        "The prediction stated by the cluster session before the fact is that",
+        "mu 1.0 and mu 0.9 lose every cell here, where with swap they ran and",
+        "produced the H1 and H2 evidence in chapter 5. If they run anyway,",
+        "one of the two machines is doing something unexplained."
+      ],
+      "allocators": ["glibc", "jemalloc", "tcmalloc", "mimalloc"],
+      "mu": [1.2, 1.0, 0.9],
+      "frag_intensity": [null],
+      "threads": [4],
+      "cross_thread_free": [0.0]
+    },
+
+    {
+      "id": "G1",
+      "_purpose": [
+        "The two cells the cluster gate measured that the pilot grid does not",
+        "contain. With P1's mu 1.2 these give mu 1.1, 1.2 and 1.4 on both",
+        "machines under the same condition, which is what the hardware",
+        "comparison needs, and three surviving cells rather than one, which",
+        "is what testing flatness in mu needs.",
+        "",
+        "mu 1.2 is also where the cluster killed mimalloc on a single",
+        "repetition while it survived 1.1 and 1.4. Three repetitions at 1.1,",
+        "1.2 and 1.4 is what distinguishes fragility from noise, and P1",
+        "already supplies 1.2."
+      ],
+      "allocators": ["glibc", "jemalloc", "tcmalloc", "mimalloc"],
+      "mu": [1.4, 1.1],
+      "frag_intensity": [null],
+      "threads": [4],
+      "cross_thread_free": [0.0]
+    }
+  ]
+}
