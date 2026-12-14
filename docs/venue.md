@@ -67,7 +67,20 @@ From the ACM author guidelines current at the time of writing:
 - The **`acmart` document class**, Primary Article Template version 2.16
   (28 August 2025), in the **`acmsmall`** journal style, which is the style all
   but three ACM journals use.
-- The review version is prepared **single column** via the `manuscript` option.
+- The class is loaded as `\documentclass[acmsmall,nonacm]{acmart}`. `acmsmall`
+  is single column already, so nothing further is needed for that. Note that the
+  class treats `manuscript`, `acmsmall` and the `sig*` styles as values of one
+  `format` key, so passing `acmsmall` and `manuscript` together keeps only the
+  last one named. This build did exactly that for a while, and was typeset as a
+  letterpaper manuscript rather than in the journal style at all -- with the
+  asymmetric two-sided margins `geometry` gives a `twoside` document by default,
+  so the text block sat 73.7pt from the left on odd pages and 110.6pt on even
+  ones. The log line `Using format acmsmall, number 1` is what confirms the
+  style actually in force.
+- ACM asks for **line numbers** on a submitted manuscript, which the class adds
+  under its `review` option. They are off in the artifact built here, which is
+  read as a paper rather than annotated against line numbers; restoring them for
+  a real submission is a one-word change.
 - **No alterations to page length, layout or dimensions.** ACM returns
   manuscripts that change them.
 - **CCS concepts** generated from ACM's own CCS tool, plus author keywords.
