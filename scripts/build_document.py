@@ -24,6 +24,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mdparse import inline_parts, render  # noqa: E402
+
 try:
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -49,39 +52,22 @@ CLASSIFICATION = "MSC2020 classification: 68M20"
 
 # --------------------------------------------------------------- inline text
 
-INLINE = re.compile(
-    r"(\*\*.+?\*\*)"      # bold
-    r"|(`[^`]+`)"          # inline code
-    r"|(\*[^*]+\*)"        # italic
-)
-
-
 def add_inline(paragraph, text: str) -> None:
     """Render bold, italic and inline code into an existing paragraph."""
-    for part in INLINE.split(text):
-        if not part:
-            continue
-        if part.startswith("**") and part.endswith("**"):
-            paragraph.add_run(part[2:-2]).bold = True
-        elif part.startswith("`") and part.endswith("`"):
-            run = paragraph.add_run(part[1:-1])
+    for kind, part in inline_parts(text):
+        if kind == "bold":
+            paragraph.add_run(part).bold = True
+        elif kind == "code":
+            run = paragraph.add_run(part)
             run.font.name = "Consolas"
             run.font.size = Pt(9.5)
-        elif part.startswith("*") and part.endswith("*") and len(part) > 2:
-            paragraph.add_run(part[1:-1]).italic = True
+        elif kind == "italic":
+            paragraph.add_run(part).italic = True
         else:
             paragraph.add_run(part)
 
 
 # ------------------------------------------------------------------- blocks
-
-def split_table_row(line: str) -> list[str]:
-    return [cell.strip() for cell in line.strip().strip("|").split("|")]
-
-
-def is_table_separator(line: str) -> bool:
-    return bool(re.fullmatch(r"\|[\s:|-]+\|", line.strip()))
-
 
 class Builder:
     def __init__(self, document: Document):
@@ -156,106 +142,38 @@ class Builder:
         self.doc.add_paragraph()
 
 
-def render(markdown: str, builder: Builder, source: Path) -> None:
-    lines = markdown.splitlines()
-    i = 0
-
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
-
-        if not stripped:
-            i += 1
-            continue
-
-        # fenced code
-        if stripped.startswith("```"):
-            block: list[str] = []
-            i += 1
-            while i < len(lines) and not lines[i].strip().startswith("```"):
-                block.append(lines[i])
-                i += 1
-            i += 1
-            builder.code(block)
-            continue
-
-        # heading
-        match = re.match(r"^(#{1,6})\s+(.*)$", stripped)
-        if match:
-            builder.heading(len(match.group(1)), match.group(2))
-            i += 1
-            continue
-
-        # figure: ![caption](path)
-        match = re.match(r"^!\[(.*?)\]\((.+?)\)\s*$", stripped)
-        if match:
-            builder.figure(match.group(1), source.parent / match.group(2))
-            i += 1
-            continue
-
-        # table
-        if stripped.startswith("|") and i + 1 < len(lines) and is_table_separator(lines[i + 1]):
-            rows = [split_table_row(stripped)]
-            i += 2
-            while i < len(lines) and lines[i].strip().startswith("|"):
-                rows.append(split_table_row(lines[i]))
-                i += 1
-            builder.table(rows)
-            continue
-
-        # list item, possibly wrapped over several lines
-        match = re.match(r"^\s*([-*]|\d+\.)\s+(.*)$", line)
-        if match:
-            numbered = match.group(1).endswith(".")
-            text = match.group(2)
-            i += 1
-            while (i < len(lines) and lines[i].strip()
-                   and not re.match(r"^\s*([-*]|\d+\.)\s+", lines[i])
-                   and lines[i].startswith(" ")):
-                text += " " + lines[i].strip()
-                i += 1
-            builder.bullet(text, numbered)
-            continue
-
-        # paragraph: join wrapped lines
-        text = stripped
-        i += 1
-        while i < len(lines):
-            nxt = lines[i].strip()
-            if (not nxt or nxt.startswith("#") or nxt.startswith("|")
-                    or nxt.startswith("```")
-                    or re.match(r"^\s*([-*]|\d+\.)\s+", lines[i])):
-                break
-            text += " " + nxt
-            i += 1
-        builder.paragraph(text)
-
-
-def build(chapters: list[Path], out_path: Path) -> None:
+def build(chapters: list[Path], out_path: Path,
+          title: str = TITLE, subtitle: str = SUBTITLE,
+          classification: str = CLASSIFICATION,
+          title_page: bool = True) -> None:
     doc = Document()
 
     style = doc.styles["Normal"]
     style.font.name = "Calibri"
     style.font.size = Pt(11)
 
-    # Title block, matching the Lab3-4 submission.
-    title = doc.add_paragraph()
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = title.add_run(TITLE)
-    run.bold = True
-    run.font.size = Pt(18)
+    # Title block, matching the Lab3-4 submission. Suppressed with
+    # --no-title-page for the journal manuscript, whose own front matter
+    # chapter carries the title, author, abstract and classification in the
+    # order the target venue's template wants them.
+    if title_page:
+        para = doc.add_paragraph()
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = para.add_run(title)
+        run.bold = True
+        run.font.size = Pt(18)
 
-    subtitle = doc.add_paragraph()
-    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = subtitle.add_run(SUBTITLE)
-    run.font.size = Pt(14)
+        para = doc.add_paragraph()
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = para.add_run(subtitle)
+        run.font.size = Pt(14)
 
-    meta = doc.add_paragraph()
-    meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = meta.add_run(f"{CLASSIFICATION}\nAuthor: {AUTHOR}")
-    run.font.size = Pt(11)
+        meta = doc.add_paragraph()
+        meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = meta.add_run(f"{classification}\nAuthor: {AUTHOR}")
+        run.font.size = Pt(11)
 
-    doc.add_paragraph()
+        doc.add_paragraph()
 
     builder = Builder(doc)
     for index, path in enumerate(chapters):
@@ -280,13 +198,21 @@ def main() -> int:
                         help="directory holding the chapter Markdown")
     parser.add_argument("--out", required=True)
     parser.add_argument("--chapters", nargs="*", default=None)
+    parser.add_argument("--title", default=TITLE)
+    parser.add_argument("--subtitle", default=SUBTITLE)
+    parser.add_argument("--classification", default=CLASSIFICATION)
+    parser.add_argument("--no-title-page", action="store_true",
+                        help="omit the generated title block, for a document "
+                             "whose first chapter is its own front matter")
     args = parser.parse_args()
 
     docs_dir = Path(args.docs) if args.docs else Path(__file__).resolve().parents[1] / "docs"
     names = args.chapters or DEFAULT_CHAPTERS
     chapters = [docs_dir / n for n in names]
 
-    build(chapters, Path(args.out))
+    build(chapters, Path(args.out), title=args.title,
+          subtitle=args.subtitle, classification=args.classification,
+          title_page=not args.no_title_page)
     return 0
 
 
