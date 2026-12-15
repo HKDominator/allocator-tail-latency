@@ -498,12 +498,18 @@ running the intended allocator or whose cgroup does not report the intended
 limit. A campaign where two cells were secretly the same allocator would be
 clean, reproducible and entirely wrong.
 
-**External.** A virtualised kernel on a laptop. The platform injects stalls up
-to 180 microseconds that no guest counter can see, which bounds tail claims to
-roughly p99.9; percentiles beyond that are reported but marked as contaminated.
-Transparent hugepages are `[always]` on this machine, a large variance source,
-recorded with every run. There is no `cpufreq` interface under WSL2, so the
-governor field is empty and no frequency pinning was possible.
+**External.** A laptop under WSL2, and a bare-metal laptop with the same CPU
+model. Under WSL2 the
+platform injects stalls of tens to hundreds of microseconds that no guest
+counter can see, which bounds tail claims to roughly p99.9; percentiles beyond
+that are reported but marked as contaminated. There is no `cpufreq` interface
+under WSL2, so the governor field is empty and no frequency pinning was
+possible. On bare metal the median run's worst idle stall is 4.3 µs, the
+governor is pinned to `performance`, and pressure stall information is
+available (§5.11). Transparent hugepages are `[always]` on both, a large
+variance source, recorded with every run. Allocator versions follow the
+distribution unless pinned, and §5.11 shows that a major-version difference
+alone can change the answer.
 
 **Statistical.** Three repetitions per cell. Enough to show a range, not enough
 for an interval estimate, and the analysis refuses to compute one.

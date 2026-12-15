@@ -38,23 +38,30 @@ number. The harness, the campaign configurations and every run record are
 published.
 
 Four allocators -- glibc malloc, jemalloc, tcmalloc and mimalloc -- were
-measured across 168 runs on a constrained, fragmented heap. The tail separates
-allocators that the mean cannot: at a limit of 0.90 times the measured
-footprint the spread between best and worst is 63.6x at p99.9 against 5.3x at
-the mean. The clean-heap ordering does not transfer -- every constrained cell
-reorders, and the allocator with the best unconstrained tail becomes the worst
-by two orders of magnitude at the tightest limit, in one cell ceasing to run at
-all. An allocator's own page-return configuration moves its tail further, 8.45x
-within one allocator, than the choice of allocator does, 2.2x to 5.1x between
-allocators at their defaults. Mechanism attribution failed: 77% to 98% of
-above-floor samples remain unexplained, for an instrumental reason that is
-quantified rather than excused, and that reproduced on a second machine. A
-replication on a research cluster matched the footprint calibration to within
-2%, and a swap-free re-run on fixed hardware with byte-identical limits
-establishes that the divergence is produced by the reclaim a limit forces and
-not by the limit itself: with no swap the pressure variable collapses into a
-survival threshold, which is the regime containerised deployments are usually
-in.
+measured across 168 runs on a constrained, fragmented heap under WSL2. There the
+tail separates allocators that the mean cannot: at a limit of 0.90 times the
+measured footprint the spread between best and worst is 63.6x at p99.9 against
+5.3x at the mean. The clean-heap ordering does not transfer -- every
+constrained cell reorders, and the allocator with the best unconstrained tail
+becomes the worst by two orders of magnitude at the tightest limit, in one cell
+ceasing to run at all. An allocator's own page-return configuration moves its
+tail further, 8.45x within one allocator, than the choice of allocator does,
+2.2x to 3.5x between allocators at their defaults. Mechanism attribution
+failed: 77% to 98% of above-floor samples remain unexplained, for an
+instrumental reason that is quantified rather than excused, and that reproduced
+on a second machine. A swap-free re-run on fixed hardware with byte-identical
+limits shows that the divergence needs the reclaim a limit forces: with no swap
+the pressure variable collapses into a survival threshold.
+
+A bare-metal re-run on the same CPU model, with the allocator versions matched,
+separates the allocators from the platform. The configuration result
+reproduces on an identical jemalloc build, more strongly (10.4x against 1.7x
+to 2.2x). The divergence and the inversion do not: with heavier reclaim and no
+hypervisor, the tail-to-mean ratio at p99.9 stays at or below 1.02, the best
+clean-heap allocator stays best, and the cell that killed mimalloc runs at
+nearly full speed. Reclaim is necessary for the divergence and, on bare metal,
+not sufficient. A divergence of similar size appears instead at p99.99, in a
+different allocator, and is reported as a hypothesis rather than a result.
 
 ## CCS concepts
 

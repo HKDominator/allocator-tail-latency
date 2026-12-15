@@ -3,7 +3,9 @@
 This chapter reports what the harness measured. The campaign is a pilot: 51
 cells, three repetitions each, 165 runs, about fifty minutes of machine time.
 It is sized to show that the method works and that the effects are visible, not
-to settle the question.
+to settle the question. Sections 5.3 to 5.9 report it as measured on the
+laptop under WSL2; §5.10 re-runs the pressure arm without swap, and §5.11
+re-runs the whole campaign on bare metal, on the same CPU model.
 
 Every number here is generated from the committed run records by
 `scripts/make_tables.py` rather than typed in, so the prose and the tables
@@ -11,7 +13,7 @@ cannot drift apart. The records are in `results/pilot/`.
 
 I have included the mistakes. Four measurement errors were found and corrected
 during this campaign, three of them only because the apparatus checks itself,
-and each one had produced numbers that looked entirely reasonable. Section 5.7
+and each one had produced numbers that looked entirely reasonable. Section 5.9
 sets out what they were and what they would have had me report. That section is
 the most useful part of the chapter.
 
@@ -34,18 +36,21 @@ back-to-back reads with no work between them.
 
 | Idle clock pair | Value |
 |---|---|
-| median | 20 ns |
-| p99 | 40 ns |
-| p99.9 | 42 ns |
-| worst single sample across runs | 3.44 ms |
+| median | 28 ns |
+| p99 | 39 ns |
+| p99.9 | 41 ns |
+| worst single sample, median run | 68.5 µs |
+| worst single sample across runs | 726 µs |
 
-The median and the maximum differ by five orders of magnitude, and that gap is
-the single most important constraint on this chapter. A stall of tens or
+The first three rows are medians across the 165 runs; every run's worst pair
+lies between 12.7 µs and 726 µs, and 45 runs saw a stall above 100 µs. The
+median and the maximum differ by more than four orders of magnitude, and that
+gap is the single most important constraint on this chapter. A stall of tens or
 hundreds of microseconds happens on an idle process, carries no page faults and
 no context switches, and is invisible to every guest-side counter because it
 happens at the hypervisor. So a percentile is compared against the *same*
 percentile of this distribution: a p99.9 of 2 µs sits roughly fifty times above
-the idle p99.9 of 42 ns and is a real measurement, while the maximum of any run
+the idle p99.9 of 41 ns and is a real measurement, while the maximum of any run
 is not distinguishable from the platform and is reported but never argued from.
 
 The instrument's own memory is 15.5 MB against a 192 MB live-set target (8.1%).
@@ -260,14 +265,15 @@ as the ratio of spreads:
 
 | µ | spread at p99.9 | spread at the mean | tail ÷ mean |
 |---|---|---|---|
-| unconstrained | 5.07× | 2.41× | 2.10 |
+| unconstrained | 2.75× | 2.73× | 1.01 |
 | 1.20 | 3.53× | 2.49× | 1.41 |
 | 1.00 | 2.20× | 2.00× | 1.10 |
 | 0.90 | **63.60×** | 5.29× | **12.02** |
 
-**H1 is supported.** At every point the tail separates allocators more than the
-mean does, and when the limit falls below what the allocator wants the
-difference becomes enormous: a 63-fold spread at p99.9 against a 5-fold spread
+**H1 is supported.** On the unconstrained baseline the tail and the mean
+separate the allocators equally -- a ratio of 1.01. At every limited point the
+tail separates them more than the mean does, and when the limit falls below
+what the allocator wants the difference becomes enormous: a 63-fold spread at p99.9 against a 5-fold spread
 at the mean. An operator comparing these four allocators on mean allocation cost
 at µ = 0.90 would see a factor of five between best and worst; the slowest one in
 one allocation in a thousand is sixty-three times worse than the best.
@@ -285,6 +291,14 @@ cliff.
 
 The non-monotonicity between µ = 1.20 and µ = 1.00 is within the run-to-run
 range and I do not read anything into it.
+
+An earlier version of this table gave the unconstrained row as 5.07×, 2.41× and
+2.10. That figure compared arbitrary cells: the unconstrained point has several
+cells per allocator -- the baseline, and the thread-count and cross-thread-free
+variants of the threading experiment -- and the function computing the spread
+kept whichever one it met last. It now takes exactly one cell per allocator and refuses to run
+otherwise. The limited rows were never affected, because each allocator has one
+cell at each limit; neither was any figure, nor the H2 table of §5.5.
 
 ![Figure 2. The same comparison expressed as spreads. The distance between the best and worst allocator grows twelvefold faster at p99.9 than at the mean once the limit falls below what the allocator wants.](figures/fig3-divergence.png)
 
@@ -383,7 +397,7 @@ swept through `MALLOC_CONF`.
 
 **H4 is supported.** The spread within jemalloc across its own settings is
 **8.45×** at p99.9. The spread between the four allocators at their defaults in
-the same regime is 2.20× to 5.07×. Changing one allocator's configuration moves
+the same regime is 2.20× to 3.53×. Changing one allocator's configuration moves
 the tail further than changing the allocator does.
 
 The eager setting buys 38 MB of footprint — 12% — for 8.4 times the tail
@@ -569,9 +583,10 @@ The spread between allocators tells the same story from the other side:
 | 1.10 | 3.91× | 2.56× | 1.53 |
 | 1.00 | 1.30× | 1.33× | 0.98 |
 
-Compare §5.4's with-swap figures: 2.10 unconstrained, 1.41 at µ = 1.20, 1.10 at
-µ = 1.00, and **12.02 at µ = 0.90**. Without swap the ratio never leaves the
-band the unconstrained baseline already occupies. **The divergence H1 measures
+Compare §5.4's with-swap figures: 1.01 unconstrained, 1.41 at µ = 1.20, 1.10
+at µ = 1.00, and **12.02 at µ = 0.90**. Without swap the ratio stays between
+0.98 and 1.54 -- the range the with-swap sweep occupies at the limits where
+reclaim is light -- and never comes near 12.02. **The divergence H1 measures
 does not appear at any limit this workload survives.**
 
 ### What this establishes, and what it does not
@@ -592,49 +607,234 @@ Where it has nowhere to put them, there is no gradient to measure and the only
 available outcome is death. A memory limit by itself does not make allocation
 slow. A memory limit that forces reclaim does.
 
+§5.11 qualifies this. On bare metal the kernel reclaims *more* at the same
+limits, and the divergence at p99.9 does not appear. Swap is necessary for the
+WSL2 result; it is not sufficient for it.
+
 Two limits on this comparison, both stated rather than buried:
 
 - **The two arms were measured three weeks apart on the same machine.** At µ =
   1.20 the swap-free p99.9 is 1.4 to 1.7 times the with-swap value for all four
   allocators, uniformly. A uniform shift across every allocator is more
-  consistent with a noisier host than with a condition effect, and this arm's
-  idle floor is worse -- a worst single sample of 448 µs against the 26 to 180
-  µs of §5.1. The *absolute* levels across conditions should therefore not be
-  compared; the shape in µ and the survival pattern should, and both are
-  measured within a single arm.
+  consistent with a noisier host than with a condition effect, though this
+  arm's idle floor gives that reading only weak support: its median run's
+  worst pair is 78 µs against §5.1's 68 µs. The *absolute* levels across
+  conditions should therefore not be compared; the shape in µ and the survival
+  pattern should, and both are measured within a single arm.
 - **The cluster's records are not in this repository.** Its numbers are quoted
   from the deployment report written on that machine, not recomputed here, and
   the fourth cell of the 2×2 is unobtainable by construction: a machine with no
   swap device cannot be run with swap.
 
-## 5.11 Summary
 
-| Hypothesis | Verdict | Evidence |
+## 5.11 The same campaign without the hypervisor
+
+Everything above was measured inside WSL2, and §5.1 identified the hypervisor
+as the source of the instrument's noise floor. This section re-runs the whole
+pilot on bare metal -- Debian 13 booted natively on a laptop with the same CPU
+model -- to separate what belongs to the allocators from what belonged to the
+platform. The configuration is `pilot.json`, unchanged: same seed, same
+workload, same cells, same three repetitions. The records are in
+`results/native-debian/`; §5.11's tables are generated by
+`scripts/compare_platforms.py` and `scripts/make_tables.py` from them.
+
+### What changed, and what did not
+
+| Property | WSL2 (§5.1) | bare metal |
 |---|---|---|
-| H1 — the tail diverges where the mean does not | **supported, with swap** | tail spread 63.6× against mean spread 5.3× at µ = 0.90; the divergence is absent in every swap-free cell that survives (§5.10) |
-| H2 — the clean-heap ranking does not transfer | **supported** | all 7 constrained cells reorder; tau = −0.333 at µ = 0.90 |
-| H3 — tail events can be attributed to mechanisms | **not supported** | 77–98% unexplained; 98.6% of evidence is windowed |
-| H4 — configuration matters as much as design | **supported** | 8.45× within jemalloc against 2.2–5.1× between allocators |
-| H5 — fragmentation and the limit interact | **unresolved** | expressed as a survival threshold, not a latency term |
+| Kernel | 5.15.167.4-microsoft-standard-WSL2 | 6.12.121+deb13-amd64 |
+| Virtualised | yes | no |
+| CPU | AMD Ryzen 7 8845HS, 16 threads | AMD Ryzen 7 8845HS, 16 threads |
+| Transparent hugepages | `[always]` | `[always]` |
+| Frequency governor | not exposed | `performance` (amd-pstate-epp), on mains power |
+| cgroup | v2, through systemd-run | v2, written directly in the delegated subtree |
+| Swap | as WSL2 provides it, not recorded | 60 GB NVMe partition, swappiness 60, no zswap |
+| Reclaim split direct / kswapd | no (added to `memory.stat` in 5.19) | yes |
+| Pressure stall information | not built | system-wide and per cgroup |
+| BTF for eBPF | no | yes; no tracer installed, unprivileged BPF disabled |
+| Allocators | glibc 2.39, jemalloc 5.3.0, tcmalloc 4.5.16, mimalloc 2.1.2 | glibc 2.41, jemalloc 5.3.0, tcmalloc 4.5.18, mimalloc 3.0.1 and 2.1.2 |
 
-The two results that would change what someone does are H2 and H4. Published
-clean-heap comparisons can select the worst allocator for a memory-constrained
-deployment — at µ = 0.90 the best allocator on a clean heap becomes the worst,
-and in one cell stops running at all. And an allocator's page-return setting
-moves its tail further than the choice of allocator does, which means the
+168 runs, all completed, none killed, in 50.8 minutes. No run shows the
+wall-clock gap §5.9's fourth error describes.
+
+### A version confound, and how it was removed
+
+The distribution ships **mimalloc 3.0.1**, a major version past the 2.1.2 the
+pilot used, and it is a different allocator for this study. Its calibrated
+footprint is 411 MB, 2.14 times the live set, against 348 MB for 2.1.2; it has
+the worst p99.9 of the four at every point on the pressure axis; and under
+cross-thread frees with no limit its resident set grows to 15.5 to 15.8 GB with
+four threads and 8.8 to 10.9 GB with eight, where 2.1.2 holds 0.4 to 0.5 GB on
+the same workload. Comparing platforms with it would compare allocator versions.
+
+So mimalloc 2.1.2 was built from its upstream tag (`v2.1.2`, commit `43ce4bd`,
+upstream default build options) and its 13 cells re-run, 39 runs in
+11.9 minutes, with the build selected through `ATL_MIMALLOC_LIB` and its version
+read back from the running process into every record. The configuration is
+`pilot-mimalloc.json`, which is `pilot.json` restricted to one allocator; seeds
+depend only on the campaign seed and the repetition, so every run reproduces the
+workload of its counterpart exactly. The records are in
+`results/native-debian-mimalloc-2.1.2/`, and below "bare metal" means the
+Debian campaign with mimalloc's cells taken from that re-run.
+
+Its calibration matched the pilot's: 362 MB and 1.88 times the live set, against
+348 MB and 1.81 on WSL2. jemalloc is the same build on both platforms. **glibc
+and tcmalloc are not**, by a minor version each, and nothing below that rests on
+those two allocators' positions is version-matched.
+
+### The noise floor was the hypervisor
+
+| Platform | p50 | p99 | p99.9 | worst pair, median run | worst pair, any run | runs with a stall over 100 µs |
+|---|---|---|---|---|---|---|
+| WSL2 | 28 ns | 39 ns | 41 ns | 68.5 µs | 726 µs | 45 of 165 |
+| bare metal | 20 ns | 21 ns | 21 ns | 4.3 µs | 54.4 µs | 0 of 168 |
+
+Same CPU model, same instrument, no hypervisor: the median run's worst idle
+pair falls sixteen-fold and nothing exceeds 100 µs. §5.1's attribution of the
+floor to the hypervisor is confirmed rather than assumed, and the consequence
+for §5.8 is immediate: 53 of 119,236 captured events on bare metal fall at or
+below their run's floor, where 14% to 40% did on WSL2. The floor stops being the binding
+constraint on what can be claimed.
+
+### Reclaim is heavier, and nothing collapses
+
+The like-for-like cell at µ = 0.90. The cgroup's own counters, medians over three
+repetitions; "PSI full" is the share of the run in which every task in the
+cgroup was stalled on memory.
+
+| Platform | Allocator | pages scanned | reclaimed | swapped out | major faults | limit hits | PSI full |
+|---|---|---|---|---|---|---|---|
+| WSL2 | glibc | 2,571,266 | 216,007 | 195,898 | 59,320 | 4,479 | — |
+| WSL2 | jemalloc | 3,949,593 | 189,481 | 184,215 | 57,861 | 3,799 | — |
+| WSL2 | tcmalloc | 4,423,646 | 268,134 | 252,039 | 89,751 | 5,582 | — |
+| WSL2 | mimalloc | 7,168,189 | 495,834 | 427,531 | **282,207** | 11,591 | — |
+| bare metal | glibc | 2,341,632 | 572,452 | 608,244 | 126,469 | 9,583 | 13.5% |
+| bare metal | jemalloc | 3,206,009 | 644,096 | 666,226 | 150,797 | 11,702 | 13.3% |
+| bare metal | tcmalloc | 3,286,449 | 578,184 | 730,314 | 193,437 | 10,570 | 22.3% |
+| bare metal | mimalloc | 3,668,866 | 633,025 | 633,936 | 155,776 | 11,557 | 15.2% |
+
+On WSL2 mimalloc stands apart on every counter: twice the reclaim of the
+others and three to five times their major faults. On bare metal every
+allocator reclaims and swaps more than on WSL2 -- 2.2 to 3.6 times more for
+glibc, jemalloc and tcmalloc -- mimalloc no more than the rest, and every page scanned was scanned by direct reclaim, in the allocating
+thread. The cost is real and now directly measured: the cgroup spends 13% to 22%
+of each run fully stalled, and throughput falls from µ = 1.20 to µ = 0.90 by 28%
+for glibc, 29% for jemalloc, 49% for tcmalloc and 40% for mimalloc. But no
+allocator collapses. mimalloc runs the cell at 17.9M operations per second with
+a p99.9 of 681 ns, where on WSL2 it ran at 0.15M with a p99.9 of 175 µs.
+
+| mimalloc 2.1.2 | WSL2: p99.9 | WSL2: ops/s | bare metal: p99.9 | bare metal: ops/s |
+|---|---|---|---|---|
+| unconstrained | 808 ns | 16.3M | 470 ns | 29.7M |
+| µ = 1.20 | 719 ns | 15.8M | 420 ns | 29.9M |
+| µ = 1.00 | 880 ns | 15.4M | 420 ns | 29.7M |
+| µ = 0.90 | **175.23 µs** | **0.15M** | 681 ns | 17.9M |
+| µ = 0.90, interleaved | **OOM-killed, 3 of 3** | — | 701 ns | 17.6M |
+
+The fragmented cell of §5.6, which killed mimalloc in every attempt on WSL2,
+completes in every attempt on bare metal at nearly full speed. The survival
+threshold §5.6 reported belongs to the platform as much as to the allocator.
+(mimalloc 3.0.1 also survives it, but at 0.66M operations per second and a p99.9
+of 84 µs -- the newer version shows the collapse shape that 2.1.2 showed only on
+WSL2.)
+
+One caveat on the limit. Because mimalloc 2.1.2's calibration came out 4%
+higher on bare metal, its limit at µ = 0.90 is 326 MB against WSL2's 313 MB;
+the other three allocators' limits match to within 2%. The counters say it was
+squeezed at least as hard -- 11,557 limit hits against 11,591, and more pages
+reclaimed -- but the decisive test is a re-run at the pilot's limits in bytes,
+as §5.10 did for swap, and that has not yet been made.
+
+### What reproduced and what did not
+
+**H1, as stated in §4.8, does not reproduce.** At p99.9 the tail-to-mean ratio
+on bare metal is 0.87 unconstrained, 0.96 at µ = 1.20, 1.01 at µ = 1.00 and 1.02
+at µ = 0.90: the tail never separates the allocators more than the mean does.
+The 63.6× spread of §5.4 was mimalloc's collapse, and the collapse was the
+platform's.
+
+One observation outside the criterion is worth recording, because it was not
+looked for. One decade further out, at p99.99, a divergence of the same size
+does appear at µ = 0.90: a spread of 29.7× against 1.6× at the mean, a ratio of
+18.3, against 1.07 to 1.42 at every other point. It belongs to a different
+allocator -- tcmalloc, at 59 to 67 µs in each of its three runs, against 2.1 to
+3.0 µs for glibc and jemalloc. On WSL2 the same column reads 1.67 at µ = 0.90,
+because there the other three allocators' p99.99 was already 33 to 37 µs. Because it was
+found after the criterion was fixed, this is a hypothesis for the full
+campaign, not a result of this one.
+
+**H2 reproduces only weakly.** Kendall's tau-b is 1.000 in every cell at µ ≥ 1.00
+and 0.333 in all three cells at µ = 0.90, where glibc falls from second to
+last; the criterion -- some pair exchanges places -- is met, but nothing like
+the inversion of §5.5 occurs. The allocator with the best clean-heap tail,
+mimalloc, keeps the best tail at every limit. Since glibc and tcmalloc are the
+allocators whose versions differ, the one reordering observed is also the one
+least safely attributed to the platform.
+
+**H3 is still not supported, and at µ = 0.90 it cannot be tested.** On bare
+metal the slow events at the tightest limit are so numerous that 47 of 48 runs
+at µ = 0.90 overflowed the 20,000-per-thread capture buffer, and an overflowed
+run is excluded from the attribution shares. Over the runs that remain,
+unexplained shares are 97% for glibc, 90% for jemalloc and 83% for tcmalloc --
+and **37% for mimalloc, whose above-floor events are 62% page return**, the
+first time any allocator's tail is mostly explained. Pressure stall information
+is now available per cgroup and recorded in every run; eBPF is supported by the
+kernel but needs root, and has not yet been used.
+
+**H4 reproduces, more strongly, on an identical build.** jemalloc 5.3.0 is the
+same library on both platforms, which makes this the cleanest comparison in the
+section. The spread across its own decay settings at µ = 0.90 on an interleaved
+heap is **10.44×** at p99.9 (11.40 µs eager against 1.09 to 1.11 µs for the
+other three settings), against 1.65× to 2.15× between the four allocators at
+their defaults at every point on the axis. Configuration dominates design on
+both platforms, and by more on the quieter one.
+
+### What this establishes, and what it does not
+
+It establishes that the instrument's noise floor on WSL2 was the hypervisor;
+that the footprint calibration transfers to a third platform; that H4 holds on
+the same jemalloc build on two platforms; and that **the mimalloc collapse at
+µ = 0.90, and with it the H1 result and most of the H2 inversion, do not
+reproduce on bare metal with the same mimalloc version at the same µ.** With
+§5.10, the WSL2 result needs both reclaim and something about how WSL2 performs
+it. Swap-free removes it; bare metal, reclaiming more, does not produce it.
+
+It does not establish what that something is. The obvious candidate is the cost
+of each swap-in through WSL2's virtual disk -- mimalloc took 282,207 major faults
+there, at a hundredth of its normal throughput -- but nothing here measures the
+cost per fault, and it remains a candidate. Nor does it fix glibc's and
+tcmalloc's versions, test mimalloc at a byte-identical limit, or extend beyond
+one machine of each kind.
+
+## 5.12 Summary
+
+| Hypothesis | WSL2 (§5.3 to §5.10) | bare metal (§5.11) |
+|---|---|---|
+| H1 — the tail diverges where the mean does not | **supported, with swap**: 63.6× at p99.9 against 5.3× at the mean, µ = 0.90; absent without swap | **not supported** at p99.9 (ratio ≤ 1.02); an exploratory p99.99 divergence, ratio 18.3 at µ = 0.90 |
+| H2 — the clean-heap ranking does not transfer | **supported**: all 7 constrained cells reorder; tau = −0.333 at µ = 0.90 | **weakly**: 3 of 7 cells reorder, tau = 0.333, only glibc moves |
+| H3 — tail events can be attributed to mechanisms | **not supported**: 77–98% unexplained; 98.6% of evidence windowed | **not supported**; untestable at µ = 0.90 (47 of 48 runs overflowed); mimalloc 62% page return elsewhere |
+| H4 — configuration matters as much as design | **supported**: 8.45× within jemalloc against 2.2–3.5× between allocators | **supported**: 10.44× against 1.65–2.15×, same jemalloc build |
+| H5 — fragmentation and the limit interact | **unresolved**: expressed as a survival threshold | **unresolved**: the WSL2 survival threshold does not reproduce |
+
+The result that survives every change of platform is H4. An allocator's
+page-return setting moves its tail further than the choice of allocator does,
+on WSL2 and on bare metal, with the same jemalloc build -- which means the
 question "which allocator?" is less consequential than "configured how?"
 
-H1's verdict carries a condition that §5.10 established and the earlier sections
-could not: the divergence is a property of the *reclaim* a limit forces, not of
-the limit. On the same machine with the same limits in bytes and no swap, the
-tail-to-mean ratio stays inside the band the unconstrained baseline already
-occupies at every µ the workload survives, and the cells that produced the
-H1 evidence do not run at all. Any deployment reasoning from these numbers has
-to know which of the two regimes it is in, and container deployments are
-routinely in the second.
+The results that do not survive are the dramatic ones. On WSL2 a published
+clean-heap comparison would have selected the worst allocator at µ = 0.90, and
+in one cell an allocator that could not run at all. On bare metal, at the same
+limits with the same mimalloc, the clean-heap ordering mostly holds and the
+best allocator stays best. The divergence of §5.4 is real -- it appeared in
+all three repetitions, with p99.9 between 25 µs and 272 µs, and on fixed
+hardware it needs swap -- but it is a property of
+reclaim *on that platform*, and the two platforms differ in exactly the way the
+deployment question cares about: a reader running containers on bare metal and
+a reader running them under a hypervisor are not in the same regime.
 
 What this pilot does not establish is the mechanism at the level H3 asked for.
-H3 failed for an instrumental reason that is understood and quantified, and
-until it is fixed the account of *why* mimalloc collapses at µ = 0.90 rests on
-17% of its outliers rather than on most of them. That is the first thing the
-full campaign has to address.
+On bare metal the noise floor no longer hides anything, and mimalloc's tail is
+for the first time mostly attributed -- to page return -- but at the one limit
+where it matters the capture buffer overflows. Raising its capacity, tracing
+with eBPF, and re-running mimalloc at the pilot's limits in bytes are the first
+things the full campaign has to do.

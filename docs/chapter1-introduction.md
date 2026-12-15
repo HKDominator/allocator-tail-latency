@@ -72,7 +72,8 @@ The scope is deliberately narrow:
 
 Out of scope: garbage-collected runtimes, custom and region allocators, kernel
 allocators, and any claim about fleet-scale behaviour. The platform here is a
-single virtualised node, and §5.1 and §4.10 say plainly what that costs.
+laptop under a hypervisor and a bare-metal laptop with the same CPU model, and
+§5.1, §5.11 and §4.10 say plainly what each costs.
 
 ## 1.4 Why the question matters
 
@@ -120,18 +121,22 @@ form; the hypotheses are the testable one.
    allocator page returns exactly and per-thread counters that scope page
    faults to a window, with the distinction between the two carried in every
    run record rather than asserted in prose.
-3. **A pilot campaign** that answers RQ1, RQ2 and RQ4 in the affirmative, finds
-   that the clean-heap ranking reorders in every constrained cell measured, and
-   finds the within-allocator configuration spread to be larger than the
-   between-allocator design spread.
+3. **A pilot campaign** that answers RQ1, RQ2 and RQ4 in the affirmative under
+   WSL2, finds that the clean-heap ranking reorders in every constrained cell
+   measured there, and finds the within-allocator configuration spread to be
+   larger than the between-allocator design spread.
 4. **A negative result on RQ3, reported as one.** Most above-floor samples
    remain unattributed, and the instrumental reason is quantified rather than
    excused. A measurement paper that reported only its successful
    instrumentation would be making exactly the error this paper is about.
 5. **A replication on a second platform**, which reproduces the footprint
-   calibration to within 2% and establishes that the headline result is not an
-   artefact of one machine -- and, in doing so, isolates swap as the mechanism
+   calibration to within 2% -- and, in doing so, isolates swap as a condition
    the pressure axis depends on.
+6. **A bare-metal re-run with the allocator versions matched**, which shows
+   which results belong to the allocators and which to the platform. The
+   configuration result (RQ4) reproduces on an identical jemalloc build; the
+   divergence and the ranking inversion (RQ1, RQ2) do not, and the hypervisor
+   is confirmed as the source of the instrument's noise floor.
 
 ## 1.7 What is new, in one paragraph
 
