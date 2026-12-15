@@ -59,6 +59,13 @@ python3 -m atl run configs/pilot.json --output ../results
 python3 -m atl analyse ../results/pilot
 ```
 
+If the harness is not on `PATH`, pass its location before the subcommand:
+`python3 -m atl --harness ~/.cache/atl-build/atl-harness --interposer
+~/.cache/atl-build/libatl_preload.so run ...`. Without `--interposer`, page
+returns are not counted. A campaign writes to `<output>/<campaign name>/`, so a
+re-run on another machine needs its own `--output` root or it will resume into
+the existing records.
+
 `atl check` reports which allocators are installed and whether a memory limit
 can be enforced. A campaign that needs a limit **refuses to start** when one
 cannot be applied, rather than quietly measuring an unconstrained heap and
@@ -85,12 +92,14 @@ results can be taken to mean. They are stated at greater length in the
 modelling chapter.
 
 **The platform has its own tail.** Every run calibrates the clock against
-itself first: back-to-back reads with nothing in between. The median pair costs
-about 20–30 ns and p99.9 about 260 ns, but the worst single sample ranges from
-26 µs to 3.4 ms. Those stalls carry no page faults and no context switches,
-because they happen at the hypervisor where no guest counter can see them. A
-percentile is therefore compared against the *same* percentile of that idle
-distribution, never against its maximum — p99.9 against idle p99.9.
+itself first: back-to-back reads with nothing in between. Under WSL2 the median
+pair costs 28 ns and p99.9 41 ns, but the worst single sample of a run is
+68 µs in the median run and up to 726 µs. Those stalls carry no page faults and
+no context switches, because they happen at the hypervisor where no guest
+counter can see them; on bare metal, on the same CPU model, the median run's
+worst pair is 4.3 µs. A percentile is therefore compared against the *same*
+percentile of that idle distribution, never against its maximum — p99.9 against
+idle p99.9.
 
 **The pressure axis is relative to measured footprint.** These allocators hold
 between 1.6 and 2.3 times the live set even unconstrained, so a limit set as a
@@ -113,6 +122,13 @@ as "it released nothing".
 
 **The instrument costs memory, and that memory is inside the limit.** The
 figure is computed and recorded per run.
+
+**The allocator version is part of the experiment.** Distributions ship
+different versions, and mimalloc 3.0.1 behaves very differently from the 2.1.2
+the pilot used. The harness records the version it actually loaded in every
+run. To run against a specific build instead of the system copy, point
+`ATL_<NAME>_LIB` at it (e.g. `ATL_MIMALLOC_LIB=/path/to/libmimalloc.so.2`); a
+path that does not exist is an error, not a fallback.
 
 ## Reproducing a single run
 

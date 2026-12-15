@@ -134,9 +134,11 @@ states the substitution rather than quietly reporting what is left.
 **Pressure Stall Information.** The WSL2 kernel is built without
 `CONFIG_PSI`, so `/proc/pressure/memory` does not exist. Checked directly in
 `/proc/config.gz`. Reclaim is instead observed through the cgroup's own
-`memory.stat` counters -- `pgscan_direct` and `pgsteal_direct`, which are
-scoped to the cgroup and so far less noisy than the system-wide ones -- and
-through `memory.events`, which states authoritatively whether the limit bound.
+`memory.stat` counters, which are scoped to the cgroup and so far less noisy
+than the system-wide ones, and through `memory.events`, which states
+authoritatively whether the limit bound. This kernel (5.15) reports only the
+aggregate `pgscan` and `pgsteal`: the direct/kswapd split arrived in 5.19, so
+the `pgscan_direct` fields of WSL2 records read zero and mean "not reported".
 
 **eBPF tracing.** `CONFIG_BPF_SYSCALL` is set, but there is no BTF and no
 bpftrace, so attaching to kernel tracepoints is not practical. Allocator page
@@ -150,6 +152,37 @@ nothing. The harness probes for this at start-up and records
 "not observable" rather than "did not happen".
 
 ---
+
+## On native Linux
+
+A bare-metal Debian 13 machine (kernel 6.12) needs none of the WSL2 steps:
+cgroup v2 is unified, the user's systemd subtree is delegated, and the
+orchestrator writes limits directly into it. What it adds:
+
+- **Pressure stall information** is built in, both in `/proc/pressure/memory`
+  and per cgroup in `memory.pressure`; the harness records it in every run.
+- **The direct/kswapd reclaim split** is in `memory.stat`.
+- **BTF** is present (`/sys/kernel/btf/vmlinux`), so eBPF tracing is possible,
+  but Debian disables unprivileged BPF and ships no tracer: it needs root and
+  `sudo apt-get install bpftrace`.
+- **Allocator versions differ** from Ubuntu 24.04's. Debian 13 ships mimalloc
+  3.0.1; to reproduce the pilot's 2.1.2, build it from the upstream tag and
+  select it per run:
+
+  ```sh
+  git clone --depth 1 --branch v2.1.2 https://github.com/microsoft/mimalloc ~/src/mimalloc-2.1.2
+  cmake -S ~/src/mimalloc-2.1.2 -B ~/src/mimalloc-2.1.2/build \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=~/.local/opt/mimalloc-2.1.2 \
+        -DMI_BUILD_TESTS=OFF -DMI_BUILD_STATIC=OFF -DMI_BUILD_OBJECT=OFF
+  cmake --build ~/src/mimalloc-2.1.2/build && cmake --install ~/src/mimalloc-2.1.2/build
+  export ATL_MIMALLOC_LIB=~/.local/opt/mimalloc-2.1.2/lib/libmimalloc.so.2
+  ```
+
+- **On a laptop, power state is a variable.** Run on mains power with the power
+  profile set to Performance (`powerprofilesctl set performance`), which sets
+  the CPU's energy-performance preference to `performance`; on battery with the
+  power-saver profile the preference is `power` and clock speed varies with
+  load. Turn off automatic suspend for the length of a campaign.
 
 ## 3. Optional: a quieter machine
 
