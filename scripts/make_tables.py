@@ -12,6 +12,11 @@ verdict.
 
 Usage:
     python scripts/make_tables.py results/pilot > docs/tables.md
+
+    # The bare-metal campaign, with mimalloc's cells replaced by the rerun
+    # against the version the WSL2 pilot used:
+    python scripts/make_tables.py results/native-debian/pilot \
+        results/native-debian-mimalloc-2.1.2/pilot
 """
 
 from __future__ import annotations
@@ -376,7 +381,46 @@ def section_attribution(records) -> str:
             "release unless asked."])
 
 
-def section_survival(results_dir: Path) -> str:
+def load_overlaid(directories) -> list:
+    """Usable records from several directories, later ones replacing earlier.
+
+    A record in a later directory replaces any earlier record with the same run
+    id. That is how a cell set is rerun against a different build of one
+    allocator -- the run ids, seeds and limits are the same, only the library
+    differs -- and analysed together with the rest of its campaign without
+    copying records between directories.
+    """
+    by_id: dict = {}
+    for directory in directories:
+        for rec in record_mod.load_all(directory):
+            by_id[rec.run_id] = rec
+    return [r for r in by_id.values() if r.usable]
+
+
+def load_failures(directories) -> list[dict]:
+    """Failed runs across overlaid directories, dropping any a later one reran."""
+    per_dir = []
+    for directory in directories:
+        path = Path(directory) / "failures.json"
+        runs: list = []
+        if path.exists():
+            try:
+                with path.open(encoding="utf-8") as fh:
+                    runs = json.load(fh).get("runs", [])
+            except (OSError, json.JSONDecodeError):
+                runs = []
+        rerun = {r.run_id for r in record_mod.load_all(directory)}
+        rerun |= {r["run_id"] for r in runs}
+        per_dir.append((runs, rerun))
+
+    failures = []
+    for i, (runs, _) in enumerate(per_dir):
+        later = set().union(*(ids for _, ids in per_dir[i + 1:]))
+        failures += [r for r in runs if r["run_id"] not in later]
+    return failures
+
+
+def section_survival(failures: list[dict]) -> str:
     """Cells that could not survive their memory limit.
 
     A run killed by the kernel writes no record, so without reading the
@@ -386,17 +430,8 @@ def section_survival(results_dir: Path) -> str:
     consequential result there is, and it would otherwise appear as a blank in
     the tables.
     """
-    path = results_dir / "failures.json"
-    if not path.exists():
-        return ""
-    try:
-        with path.open(encoding="utf-8") as fh:
-            payload = json.load(fh)
-    except (OSError, json.JSONDecodeError):
-        return ""
-
-    killed = [r for r in payload.get("runs", []) if r.get("killed_by_oom")]
-    other = [r for r in payload.get("runs", []) if not r.get("killed_by_oom")]
+    killed = [r for r in failures if r.get("killed_by_oom")]
+    other = [r for r in failures if not r.get("killed_by_oom")]
     if not killed and not other:
         return ""
 
@@ -458,10 +493,13 @@ def main() -> int:
         pass
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("results")
+    parser.add_argument(
+        "results", nargs="+",
+        help="directories of run records; a later directory replaces records "
+             "of an earlier one that share a run id")
     args = parser.parse_args()
 
-    records = [r for r in record_mod.load_all(args.results) if r.usable]
+    records = load_overlaid(args.results)
     if not records:
         print("no usable run records", file=sys.stderr)
         return 1
@@ -477,7 +515,7 @@ def main() -> int:
         section_threads(cells),
         section_configuration(records, cells),
         section_attribution(records),
-        section_survival(Path(args.results)),
+        section_survival(load_failures(args.results)),
         section_instrument(records),
     ]
     print("\n\n".join(s for s in sections if s))
