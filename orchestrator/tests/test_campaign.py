@@ -211,6 +211,33 @@ class TestEnvironment(unittest.TestCase):
         finally:
             os.environ.pop("MALLOC_ARENA_MAX", None)
 
+    def test_a_library_override_takes_precedence(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp) / "libmimalloc.so.2"
+            lib.write_bytes(b"")
+            os.environ["ATL_MIMALLOC_LIB"] = str(lib)
+            try:
+                self.assertEqual(runner.find_allocator_library("mimalloc"),
+                                 str(lib.resolve()))
+                env = runner.build_environment("mimalloc", None)
+                self.assertEqual(env["LD_PRELOAD"], str(lib.resolve()))
+            finally:
+                os.environ.pop("ATL_MIMALLOC_LIB", None)
+
+    def test_a_missing_override_is_refused_not_ignored(self):
+        """Falling back to the system copy would record the wrong version
+        under the right name."""
+        import os
+
+        os.environ["ATL_MIMALLOC_LIB"] = "/nonexistent/libmimalloc.so.2"
+        try:
+            with self.assertRaises(runner.RunnerError):
+                runner.find_allocator_library("mimalloc")
+        finally:
+            os.environ.pop("ATL_MIMALLOC_LIB", None)
+
     def test_unknown_allocator_is_rejected(self):
         with self.assertRaises(runner.RunnerError):
             runner.find_allocator_library("nonesuch")

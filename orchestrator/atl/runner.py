@@ -63,11 +63,35 @@ class RunnerError(RuntimeError):
     pass
 
 
+def library_override_variable(name: str) -> str:
+    """The environment variable that pins an allocator to a specific build."""
+    return f"ATL_{name.upper()}_LIB"
+
+
 def find_allocator_library(name: str) -> str | None:
-    """Locate an allocator's shared object, or None for glibc."""
+    """Locate an allocator's shared object, or None for glibc.
+
+    ``ATL_<NAME>_LIB`` (e.g. ``ATL_MIMALLOC_LIB``) names a specific build and
+    takes precedence over the system search. That is how a campaign is rerun
+    against the allocator version another platform shipped, so that a change
+    of platform is not confounded with a change of allocator. A path that does
+    not exist is an error rather than a cue to fall back to the system copy:
+    falling back would produce records of the wrong version that look exactly
+    like records of the right one. The harness probes and records the version
+    that was actually loaded either way.
+    """
     candidates = ALLOCATOR_LIBRARIES.get(name)
     if candidates is None:
         raise RunnerError(f"unknown allocator {name!r}")
+    override = os.environ.get(library_override_variable(name))
+    if override:
+        if name == "glibc":
+            raise RunnerError("glibc is built in and cannot be overridden")
+        if not Path(override).is_file():
+            raise RunnerError(
+                f"{library_override_variable(name)}={override} does not exist"
+            )
+        return str(Path(override).resolve())
     for soname in candidates:
         for directory in SEARCH_PATHS:
             path = Path(directory) / soname
