@@ -210,6 +210,60 @@ class TestDivergence(unittest.TestCase):
         cells = [analyze.Cell(key=("a",), records=[make_record("a")])]
         self.assertIsNone(analyze.divergence_at(cells))
 
+    def test_two_cells_for_one_allocator_are_refused(self):
+        """Keeping whichever came last compares arbitrary configurations."""
+        cells = [
+            analyze.Cell(key=("a", 1), records=[make_record("a")]),
+            analyze.Cell(key=("a", 2), records=[make_record("a", threads=8)]),
+            analyze.Cell(key=("b",), records=[make_record("b")]),
+        ]
+        with self.assertRaises(ValueError):
+            analyze.divergence_at(cells)
+
+
+class TestHeadlineSelection(unittest.TestCase):
+    @staticmethod
+    def cells_of(*records):
+        return list(analyze.group_cells(records).values())
+
+    def test_only_the_like_for_like_cell_is_kept(self):
+        xfree = make_record("a", threads=4)
+        xfree.raw["workload"]["cross_thread_free_fraction"] = 0.3
+        tuned = make_record("a", mu=0.9)
+        tuned.raw["allocator"]["tuning"] = {"MALLOC_CONF": "dirty_decay_ms:0"}
+        cells = self.cells_of(
+            make_record("a"),                   # the baseline
+            make_record("a", threads=8),        # P3: threads
+            xfree,                              # P3: cross-thread frees
+            make_record("a", mu=0.9),           # P1
+            make_record("a", mu=0.9, frag=1.0), # P2
+            tuned,                              # P4
+        )
+        by_mu = analyze.headline_by_mu(cells)
+        self.assertEqual(len(by_mu), 2)
+        (limited,) = [m for m in by_mu if m is not None]
+        self.assertAlmostEqual(limited, 0.9, places=6)
+        self.assertEqual(len(by_mu[None]), 1)
+        self.assertEqual(by_mu[None][0].threads, 4)
+        self.assertEqual(by_mu[None][0].cross_thread_free, 0.0)
+        self.assertEqual(len(by_mu[limited]), 1)
+        self.assertIsNone(by_mu[limited][0].frag_intensity)
+        self.assertFalse(by_mu[limited][0].tuning)
+
+    def test_an_unrelated_variant_cannot_decide_the_spread(self):
+        """The regression: at the unconstrained point, a P3 variant whose tail
+        is far worse used to stand in for the allocator if it came last."""
+        fast = [100] * 9990 + [200] * 10
+        slow_variant = make_record("b", values=[100] * 9990 + [50_000] * 10,
+                                   threads=8)
+        cells = self.cells_of(
+            make_record("a", values=fast),
+            make_record("b", values=fast),
+            slow_variant,
+        )
+        d = analyze.divergence_at(analyze.headline_by_mu(cells)[None])
+        self.assertAlmostEqual(d.tail_spread, 1.0)
+
 
 class TestAttribution(unittest.TestCase):
     def test_single_mechanism_events_are_attributed(self):

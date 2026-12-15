@@ -76,6 +76,10 @@ class Cell:
         return self.records[0].cross_thread_free
 
     @property
+    def tuning(self) -> str:
+        return self.records[0].tuning
+
+    @property
     def reps(self) -> int:
         return len(self.records)
 
@@ -282,9 +286,59 @@ class Divergence:
         return self.tail_spread / self.mean_spread if self.mean_spread else 0.0
 
 
+#: The configuration every point on the pressure axis shares. The comparisons
+#: between allocators -- H1's spreads and H2's rankings -- are only meaningful
+#: between cells that differ in nothing but the allocator and the limit.
+HEADLINE_THREADS = 4
+HEADLINE_CROSS_THREAD_FREE = 0.0
+
+
+def is_headline(cell: Cell, threads: int = HEADLINE_THREADS,
+                cross_thread_free: float = HEADLINE_CROSS_THREAD_FREE) -> bool:
+    """Whether a cell belongs to the like-for-like pressure comparison.
+
+    A clean heap, the baseline thread count, no cross-thread frees and the
+    allocator's shipped defaults. Everything else is a different experiment
+    (P2 fragmentation, P3 threading, P4 tuning) and has its own table.
+    """
+    return (cell.frag_intensity is None
+            and cell.threads == threads
+            and abs(cell.cross_thread_free - cross_thread_free) < 1e-9
+            and not cell.tuning)
+
+
+def headline_by_mu(cells, **kwargs) -> dict[float | None, list[Cell]]:
+    """The like-for-like cells, one per allocator, grouped by limit.
+
+    Unconstrained runs from P0 and the matching P3 cell share a cell key and
+    so are already one pooled cell by the time they get here.
+    """
+    by_mu: dict[float | None, list[Cell]] = {}
+    for cell in cells:
+        if is_headline(cell, **kwargs):
+            by_mu.setdefault(cell.mu, []).append(cell)
+    return by_mu
+
+
 def divergence_at(cells: list[Cell], quantile: float = 0.999,
                   op: str = "malloc") -> Divergence | None:
-    """Spread between allocators at one point on the pressure axis."""
+    """Spread between allocators at one point on the pressure axis.
+
+    Takes exactly one cell per allocator. Given two, there is no right answer
+    to which one represents the allocator, and keeping whichever came last --
+    which is what an earlier version did -- compares arbitrary configurations.
+    Select with ``headline_by_mu`` first.
+    """
+    seen: set[str] = set()
+    for cell in cells:
+        if cell.allocator in seen:
+            raise ValueError(
+                f"divergence_at needs one cell per allocator; got more than one "
+                f"for {cell.allocator}. Select like-for-like cells first "
+                f"(analyze.headline_by_mu)."
+            )
+        seen.add(cell.allocator)
+
     tail: dict[str, float] = {}
     mean: dict[str, float] = {}
     throughput: dict[str, float] = {}

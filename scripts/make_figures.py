@@ -235,10 +235,7 @@ def figure_pressure(cells, floor: dict, out: Path, quantile=0.999,
 
 def figure_divergence(cells, out: Path) -> bool:
     """How much more the tail separates allocators than the mean does."""
-    by_mu: dict[float, list] = {}
-    for cell in cells:
-        if cell.frag_intensity is None:
-            by_mu.setdefault(cell.mu, []).append(cell)
+    by_mu = analyze.headline_by_mu(cells)
 
     points = []
     for mu, group in by_mu.items():

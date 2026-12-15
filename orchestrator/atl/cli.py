@@ -190,13 +190,14 @@ def cmd_analyse(args) -> int:
         print(f"\np99.9 run-to-run range: median {statistics.median(ranges) * 100:.1f}%, "
               f"worst {max(ranges) * 100:.1f}% of the median")
 
-    # Divergence, per point on the pressure axis.
-    by_mu: dict[float | None, list[analyze.Cell]] = {}
-    for cell in cells.values():
-        by_mu.setdefault(cell.mu, []).append(cell)
+    # Divergence, per point on the pressure axis, between cells that differ
+    # only in allocator and limit.
+    by_mu = analyze.headline_by_mu(cells.values())
 
     if len(by_mu) > 0:
-        print("\nTail versus mean separation between allocators")
+        print("\nTail versus mean separation between allocators "
+              f"(clean heap, {analyze.HEADLINE_THREADS} threads, "
+              "no cross-thread frees, default tuning)")
         print(f"{'mu':>8}  {'tail x':>8}  {'mean x':>8}  {'ratio':>8}  best / worst")
         for mu in sorted(by_mu, key=lambda m: float("inf") if m is None else m,
                          reverse=True):

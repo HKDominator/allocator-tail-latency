@@ -153,10 +153,7 @@ def section_pressure(cells) -> str:
 
 def section_divergence(cells) -> str:
     """H1 stated as the ratio it is about."""
-    by_mu: dict = {}
-    for cell in cells:
-        if cell.frag_intensity is None:
-            by_mu.setdefault(cell.mu, []).append(cell)
+    by_mu = analyze.headline_by_mu(cells)
 
     rows = []
     for mu in sorted(by_mu, key=lambda m: -(m if m is not None else 9e9)):
@@ -174,7 +171,10 @@ def section_divergence(cells) -> str:
         "## H1: does the tail separate allocators that the mean cannot?", "",
         "Each spread is the worst allocator divided by the best, at that point "
         "on the pressure axis. Ratios rather than differences, because the two "
-        "quantities live on different scales. **H1 fails if the tail spread "
+        "quantities live on different scales. Every point compares the same "
+        f"configuration: a clean heap, {analyze.HEADLINE_THREADS} threads, no "
+        "cross-thread frees, default tuning, so the allocators differ in "
+        "nothing but themselves. **H1 fails if the tail spread "
         "does not grow faster than the mean spread as the limit tightens.**",
         "", table(["mu", "spread at p99.9", "spread at the mean",
                    "tail / mean", "best", "worst"], rows)])
@@ -182,24 +182,31 @@ def section_divergence(cells) -> str:
 
 def section_rank_stability(cells) -> str:
     """H2: does the baseline ordering survive?"""
-    baseline = {}
-    for cell in cells:
-        if cell.mu is None and cell.frag_intensity is None and cell.threads == 4:
-            pooled = cell.pooled("malloc")
-            if pooled:
-                baseline[cell.allocator] = pooled.quantile(0.999)
+    # The baseline and every constrained cell must share threads, cross-thread
+    # frees and tuning, or a "rank change" may be a change of experiment. Each
+    # allocator appears once per key; a second cell would silently replace the
+    # first, so it is an error instead.
+    def put(target: dict, cell) -> None:
+        if cell.allocator in target:
+            raise ValueError(f"two cells for {cell.allocator} at the same point")
+        pooled = cell.pooled("malloc")
+        if pooled:
+            target[cell.allocator] = pooled.quantile(0.999)
+
+    baseline: dict = {}
+    for cell in analyze.headline_by_mu(cells).get(None, []):
+        put(baseline, cell)
     if len(baseline) < 2:
         return ""
 
     rows = []
     constrained: dict = {}
     for cell in cells:
-        if cell.mu is None:
+        if (cell.mu is None or cell.tuning
+                or cell.threads != analyze.HEADLINE_THREADS
+                or cell.cross_thread_free != analyze.HEADLINE_CROSS_THREAD_FREE):
             continue
-        key = (cell.mu, cell.frag_intensity)
-        pooled = cell.pooled("malloc")
-        if pooled:
-            constrained.setdefault(key, {})[cell.allocator] = pooled.quantile(0.999)
+        put(constrained.setdefault((cell.mu, cell.frag_intensity), {}), cell)
 
     for key in sorted(constrained, key=lambda k: (-k[0], k[1] or -1)):
         mu, frag = key
