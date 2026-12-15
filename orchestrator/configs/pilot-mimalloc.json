@@ -1,0 +1,141 @@
+{
+  "name": "pilot",
+  "_comment": [
+    "The pilot campaign restricted to mimalloc, generated from pilot.json with",
+    "every other field unchanged. It exists to rerun mimalloc against version",
+    "2.1.2 -- the build the WSL2 pilot used -- on a platform whose distribution",
+    "ships a different major version, so that the platform comparison is not",
+    "confounded by an allocator upgrade. Select the build with ATL_MIMALLOC_LIB.",
+    "The name stays 'pilot' so run ids, seeds and limits match the full",
+    "campaign cell for cell; give it its own --output root."
+  ],
+  "seed": 20261114,
+  "repetitions": 3,
+  "workload": {
+    "duration_ms": 15000,
+    "warmup_ms": 3000,
+    "live_mb": 192,
+    "max_objects": 1500000,
+    "sizes": "0.55:lognormal(96,1.1);0.25:uniform(256,4096);0.12:fixed(64);0.08:uniform(8192,131072)",
+    "touch": 1.0,
+    "outlier_threshold_ns": 50000,
+    "outlier_capacity": 20000,
+    "fault_refresh_ops": 256,
+    "limit_mode": "max",
+    "swap_factor": 1.0,
+    "frag_retain": 0.5,
+    "frag_footprint_mb": 192,
+    "pin_threads": true,
+    "capture_faults": true
+  },
+  "experiments": [
+    {
+      "id": "P0",
+      "_purpose": [
+        "Baseline. Clean heap, no limit: the conditions the published",
+        "literature measures in. No hypothesis is tested here, but this is the",
+        "reference ranking that rank stability is judged against, and if the",
+        "known relative throughput of these four allocators cannot be",
+        "reproduced then the harness is wrong and nothing else matters."
+      ],
+      "allocators": [
+        "mimalloc"
+      ],
+      "mu": [
+        null
+      ],
+      "frag_intensity": [
+        null
+      ],
+      "threads": [
+        4
+      ],
+      "cross_thread_free": [
+        0.0
+      ]
+    },
+    {
+      "id": "P1",
+      "_purpose": [
+        "Pressure sweep on a clean heap. Tests H1: as the limit tightens",
+        "toward the working-set size, does the spread between allocators at",
+        "p99.9 grow faster than the spread at the mean? H1 fails if it does",
+        "not."
+      ],
+      "allocators": [
+        "mimalloc"
+      ],
+      "mu": [
+        1.2,
+        1.0,
+        0.9
+      ],
+      "frag_intensity": [
+        null
+      ],
+      "threads": [
+        4
+      ],
+      "cross_thread_free": [
+        0.0
+      ]
+    },
+    {
+      "id": "P2",
+      "_purpose": [
+        "Fragmentation crossed with pressure. Tests H2 (does the ordering",
+        "from P0 survive?) and H5 (are fragmentation and the limit",
+        "independent, or do they only matter together?).",
+        "",
+        "Crossed rather than one-factor-at-a-time on purpose: an interaction",
+        "cannot be estimated from marginal sweeps, and H5 is entirely about an",
+        "interaction. Intensity 0.0 and 1.0 hold the same volume live and",
+        "differ only in whether the survivors are contiguous or interleaved."
+      ],
+      "allocators": [
+        "mimalloc"
+      ],
+      "mu": [
+        1.2,
+        0.9
+      ],
+      "frag_intensity": [
+        0.0,
+        1.0
+      ],
+      "threads": [
+        4
+      ],
+      "cross_thread_free": [
+        0.0
+      ]
+    },
+    {
+      "id": "P3",
+      "_purpose": [
+        "Thread scaling and cross-thread frees, unconstrained. Separates the",
+        "contention and remote-free failure modes from the pressure-driven",
+        "ones: if an allocator's tail is bad here too, the memory limit is not",
+        "what is causing it."
+      ],
+      "allocators": [
+        "mimalloc"
+      ],
+      "mu": [
+        null
+      ],
+      "frag_intensity": [
+        null
+      ],
+      "threads": [
+        1,
+        4,
+        8
+      ],
+      "cross_thread_free": [
+        0.0,
+        0.3
+      ]
+    }
+  ]
+}
